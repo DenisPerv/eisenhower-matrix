@@ -64,8 +64,8 @@ begin
   insert into public.list_members (list_id, profile_id, role, added_by) values
     (l1, ag, 'editor', h1), (l1, g, 'editor', h1), (l1, gv, 'viewer', h1)
   on conflict (list_id, profile_id) do update set role = excluded.role;
-  perform public._au_chk('F1 defaults: list guided, item inherit',
-    (select l.autonomy::text || '/' || i.autonomy::text from public.lists l join public.items i on i.list_id = l.id where i.id = i1), 'guided/inherit');
+  perform public._au_chk('F1 defaults: list ai_brain (db/044), item inherit',
+    (select l.autonomy::text || '/' || i.autonomy::text from public.lists l join public.items i on i.list_id = l.id where i.id = i1), 'ai_brain/inherit');
 
   -- ---------- A: the agent ----------
   perform public._au_as(ag);
