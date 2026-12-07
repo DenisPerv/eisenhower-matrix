@@ -66,6 +66,7 @@ begin
   on conflict (list_id, profile_id) do update set role = excluded.role;
   perform public._au_chk('F1 defaults: list ai_brain (db/044), item inherit',
     (select l.autonomy::text || '/' || i.autonomy::text from public.lists l join public.items i on i.list_id = l.id where i.id = i1), 'ai_brain/inherit');
+  update public.lists set autonomy = 'guided' where id in (l1, l2);   -- db/044: the checks below start from Mixed, as before
 
   -- ---------- A: the agent ----------
   perform public._au_as(ag);
