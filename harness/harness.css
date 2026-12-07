@@ -630,7 +630,7 @@ html.vfade #stage,html.vfade .dock,html.vfade #below,html.vfade .hud,html.vfade 
 /* runs: one line per run, details on the current row */
 .rrow{min-height:28px;padding:3px 6px}
 .rrow b{display:flex;align-items:center;gap:6px}
-.rrow .rmk{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}.rrow .rmk.open{background:none;border:1.5px solid var(--warn)}
+.rrow .rmk{width:7px;height:7px;border-radius:50%;background:var(--muted);flex:none}.rrow .rmk.open{background:none;border:1.5px solid var(--warn)}.rrow .rmk.unclosed{background:none;border:1.5px dashed var(--muted)}
 .rrow .rdt{display:none}.rrow[aria-current=true] .rdt{display:block}
 /* classic tokens, light by default, dark when the system is */
 html[data-view=classic]{--ground:#f2f4f6;--ground-2:#fff;--veil:rgba(255,255,255,.92);--pane:#fff;--ink:#18202b;--muted:#5a6573;--line:#d6dce3;--line-2:#8d98a6;--core:#2456c4;--mother:#5a6573;--plan:#2456c4;--gate:#8c6a00;--do:#b0244b;--elim:#6b7480;--ok:#1f7a4d;--bad:#b42318;--warn:#a15c00;--tint:#e4ebf8;--bar:#e9edf1;--note:#faf8f3;--note2:#f6e7cf;--ctint:#c5d3ee;--on-core:#fff;--font:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--mc0:#0f766e;--mc1:#6d28d9;--mc2:#c2410c;--mc3:#be185d;--mcm:#6b7280;--wmast:#18202b;--seg-line:rgba(24,32,43,.18);color-scheme:light}

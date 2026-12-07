@@ -1008,7 +1008,7 @@ function buildEsc(b){ESC.forEach(function(e,i){if($('ec'+i))return;var a=el('art
 function syncEsc(){ESC.forEach(function(e,i){var s=$('ecs'+i);if(!s)return;var t=state.t,x=t<e.t?['ec-fut','later']:e.td&&t>=e.td?['ec-dec','decided '+fm(e.td)]:e.td?['ec-wait','raised '+fm(e.t)]:['ec-wait','no decision'];s.textContent=x[1];s.className=x[0];$('ec'+i).classList.toggle('fut',t<e.t)})}
 function hmOf(x){var m=/(\d{1,2}:\d{2})/.exec(x||'');return m?m[1]:null}
 var runCur=D.ts;
-function buildRuns(b){b.textContent='';var day=null;RUNS.forEach(function(r){var d=r.ts.slice(0,10);if(d!==day){day=d;b.appendChild(el('h3','rday',d))}var closed=r.day_report||r.stopped,det=r.sessions+' sessions, '+(r.cost!=null?usd(r.cost)+' at API prices, ':'')+r.escalations+' escalated';var bt=el('button','rrow');bt.type='button';bt.dataset.ts=r.ts;var bb=el('b');var mk=el('i','rmk'+(closed?'':' open'));bb.appendChild(mk);bb.appendChild(document.createTextNode((hmOf(r.start)||hmOf(r.ts.replace(/.*--(\d\d)-(\d\d).*/,'$1:$2'))||'?')+(r.stopped_at?' to '+fm(Date.parse(r.stopped_at)):closed?'':', not closed')));bt.appendChild(bb);bt.appendChild(el('span','rdt',det));bt.title=det;bt.setAttribute('aria-label','Run '+r.ts+': '+det);bt.onclick=function(){switchRun(r)};b.appendChild(bt)});markRun()}
+function buildRuns(b){b.textContent='';var day=null;RUNS.forEach(function(r){var d=r.ts.slice(0,10);if(d!==day){day=d;b.appendChild(el('h3','rday',d))}var closed=r.day_report||r.stopped,det=r.sessions+' sessions, '+(r.cost!=null?usd(r.cost)+' at API prices, ':'')+r.escalations+' escalated';var bt=el('button','rrow');bt.type='button';bt.dataset.ts=r.ts;var bb=el('b');var mk=el('i','rmk'+(closed?'':r.unclosed?' unclosed':' open'));bb.appendChild(mk);bb.appendChild(document.createTextNode((hmOf(r.start)||hmOf(r.ts.replace(/.*--(\d\d)-(\d\d).*/,'$1:$2'))||'?')+(r.stopped_at?' to '+fm(Date.parse(r.stopped_at)):closed?'':r.offline?', not closed · device offline':', not closed')));bt.appendChild(bb);bt.appendChild(el('span','rdt',det));bt.title=det;bt.setAttribute('aria-label','Run '+r.ts+': '+det);bt.onclick=function(){switchRun(r)};b.appendChild(bt)});markRun()}
 function markRun(){document.querySelectorAll('.rrow').forEach(function(x){if(x.dataset.ts===runCur)x.setAttribute('aria-current','true');else x.removeAttribute('aria-current')})}
 function backToRun(){}
 /* a run is the whole page: choosing one loads it */
@@ -1219,7 +1219,7 @@ function getJson(u){if(TRX&&TRX.getJson)return TRX.getJson(u);return fetch(u).th
 var writeToken=null;
 function postJson(u,body){if(TRX&&TRX.postJson)return TRX.postJson(u,body);return (writeToken?Promise.resolve(writeToken):getJson('/api/ping').then(function(p){writeToken=p.token;return writeToken})).then(function(tk){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-Eis-Token':tk},body:JSON.stringify(body)})}).then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{ok:r.ok,status:r.status,json:j}})})}
 function addSpendRow(rows,l,label,mc){var r=el('span','spr '+mc);r.dataset.l=l;r.appendChild(el('span',null,label));var w=el('span','spw');w.appendChild(el('i'));r.appendChild(w);r.appendChild(el('span',null,''));rows.appendChild(r)}
-function syncNowHead(){var p=$('nowpast');if(p)p.textContent=LIVE?'Live: this run is going now.':'A past run: '+D.ts.slice(0,10)+'.'}
+function syncNowHead(){var p=$('nowpast');if(p)p.textContent=LIVE?'Live: this run is going now.':D.unclosed?'Not closed'+(D.offline?' · device offline':'')+': '+D.ts.slice(0,10)+'. Its sessions stopped without a day report.':'A past run: '+D.ts.slice(0,10)+'.'}
 function syncTransport(){['play','replay','scrub','speed','prev','next'].forEach(function(id){$(id).disabled=LIVE});$('replay').title=LIVE?'Replay comes when the day has closed.':'';$('transport').setAttribute('aria-label',LIVE?'Live run '+D.ts:'Replay of '+D.ts)}
 var liveTimer=0,liveTicks=0;
 function startLive(){if(liveTimer)return;state.playing=false;liveTimer=setInterval(function(){T1=calcT1();state.t=T1;if(++liveTicks%60===0){buildReplayEvents();rebuild(state.t)}else advance(state.t,true);syncTime();req()},500)}
@@ -1229,7 +1229,7 @@ function refresh(){if(refreshing){refreshAgain=true;return}refreshing=true;getJs
 function connLine(t){var c=$('conn');if(!c)return;c.hidden=!t;c.textContent=t||''}
 /* a change on disk: take the run again, add what is new to the scene in place, and rebuild the event stream up to now */
 function applyRun(run){if(!run)return;connLine('');var nd=HD.toHarness(run),sel=state.sel?byName[state.sel]:null,selKey=sel?sel.state+'|'+!!sel.report+'|'+sel.t1:'',wasLive=LIVE,escKey=function(){return ESC.map(function(e){return e.key+'|'+e.t+'|'+(e.decision||'')+'|'+(e.applied||'')}).join()},kEsc=escKey();
-  ['start','stop','stopped_at','usage','decisions','master_decisions','mother_decisions','escalations','tasks','day','planned','wakes','links','prices','board_at','suspects','day_report','tokens_md','live','list_names','sessions'].forEach(function(k){D[k]=nd[k]});ESC=D.escalations;
+  ['unclosed','offline','start','stop','stopped_at','usage','decisions','master_decisions','mother_decisions','escalations','tasks','day','planned','wakes','links','prices','board_at','suspects','day_report','tokens_md','live','list_names','sessions'].forEach(function(k){D[k]=nd[k]});ESC=D.escalations;
   var fresh=[];nd.sessions.forEach(function(s){if(byName[s.name])fillSession(byName[s.name],s);else fresh.push(addSession(s))});
   fresh.forEach(function(s){if(s.role!=='mother'||s.restart_of||MOTHER_OF[s.list])return;noteMother(s);MCI[s.name]=(MOTHERS.length-1)%4;LISTS.push(s.list)});
   loadTasks();loadDecisions();LIVE=nd.live;T1=calcT1();BASE=(T1-T0)/80000;buildReplayEvents();
@@ -1302,7 +1302,7 @@ connectEvents();pollBudget();setInterval(pollBudget,60000);
   var tr=harnessTransport();var json=function(u){if(tr&&tr.getJson)return tr.getJson(u);return fetch(u).then(function(r){if(!r.ok)throw new Error(u+': '+r.status);return r.json()})};
   json('/api/runs').then(function(runs){
     if(!runs.length){say('No runs yet. A run appears here when the master starts one.');return}
-    var m=location.hash.match(/run=([0-9a-z_-]+)/i),ts=m&&runs.some(function(r){return r.ts===m[1]})?m[1]:runs[0].ts;
+    var m=location.hash.match(/run=([0-9a-z_-]+)/i),dflt=(runs.filter(function(r){return !r.unclosed})[0]||runs[0]).ts,ts=m&&runs.some(function(r){return r.ts===m[1]})?m[1]:dflt;   /* T7: a not-closed run is not opened by default */
     return json('/api/runs/'+ts).then(function(run){startHarness(window.HarnessData.toHarness(run),runs)});
   }).catch(function(e){say('The page could not read the runs: '+e.message+'. Is the server running?')});
 })();

@@ -100,7 +100,7 @@
         raw: e.text, decision: dec ? dec.text : null, applied: e.decision && e.applied ? e.applied.text : null, by: dec && /master-/.test(dec.text) ? "the master" : "not recorded" };
     }).sort((a, b) => a.t - b.t);
 
-    return { ts: run.ts, live: out.some((s) => LIVE_STATES.includes(s.state)), start: run.start, stop: run.stop, stopped_at: run.stopped_at, usage: run.usage || [], usage_start: run.usage_start,
+    return { ts: run.ts, live: !run.unclosed && out.some((s) => LIVE_STATES.includes(s.state)), unclosed: !!run.unclosed, offline: !!run.offline, start: run.start, stop: run.stop, stopped_at: run.stopped_at, usage: run.usage || [], usage_start: run.usage_start,
       decisions: run.decisions || [], master_decisions: run.master_decisions || [], mother_decisions: run.mother_decisions || {}, escalations, tasks, day: run.day, planned: run.planned || {},
       wakes: run.wakes, links: run.links || [], prices: run.prices || {}, board_at: run.board ? run.board.at : null, suspects: run.board ? run.board.suspects || [] : [],
       day_report: run.day_report, tokens_md: run.tokens_md, sessions: out, list_names };

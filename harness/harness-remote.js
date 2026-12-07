@@ -15,7 +15,7 @@
 (function () {
   'use strict';
   var AUTH_KEY = 'td.auth', HANDOVER_KEY = 'td.request.auth', STAY_KEY = 'td.signin.stay', DEV_KEY = 'eis.web.device';
-  var SILENT_MS = 3 * 60000, POLL_MS = 5000, POLL_HIDDEN_MS = 60000, WAIT_MS = 150000;
+  var SILENT_MS = 3 * 60000, OFFLINE_MS = 30 * 60000, POLL_MS = 5000, POLL_HIDDEN_MS = 60000, WAIT_MS = 150000;
   var EMPTY = {
     board_history: [], day: { done: [], not_taken: [], waiting: [], cost: 0, no_price: [] }, escalations: [], links: [], wakes: [], master_decisions: [], mother_decisions: {},
     planned: {}, stopped_at: null, prices: {}, ts: null, at: null, approval: null, start: null, inputs: null, usage_start: null, usage: [], stop: null, decisions: [], live: false,
@@ -140,8 +140,34 @@
     return { since: new Date(start).toISOString(), until: new Date(start + 25 * 3600000).toISOString() };
   }
 
+  // HomeOS harness v2 T7: a device that has published nothing (no beat, no head update) for more than OFFLINE_MS is offline. Its runs
+  // without a day report show "not closed · device offline": never Live, never picked by default. Pure: d = harness_devices row or null,
+  // hs = that device's harness_heads rows, now = ms.
+  function lastSeen(d, hs) {
+    var t = d && d.beat_at ? Date.parse(d.beat_at) : NaN;
+    (hs || []).forEach(function (h) { var u = Date.parse(h.updated_at); if (!isNaN(u) && (isNaN(t) || u > t)) t = u; });
+    return isNaN(t) ? null : t;
+  }
+  function deviceOffline(d, hs, now) { var t = lastSeen(d, hs); return t == null || now - t > OFFLINE_MS; }
+  // one run row of /api/runs: { ...head.run, ts, device } -> with live false and offline/unclosed marks when the device is offline
+  function runRow(h, d, offline) {
+    var run = (h.head && h.head.run) || {}, out = Object.assign({ ts: h.run_ts }, run, { ts: h.run_ts, device: (d || {}).label || h.device });
+    var closed = !!(run.day_report || run.stopped);
+    out.live = !!h.live && !offline;
+    if (!closed && (offline || run.unclosed)) { out.unclosed = true; if (offline) out.offline = true; }
+    return out;
+  }
+  // the device the page opens: the one in the address, else one with a live head on a device that is not offline, else the newest online one
+  function pickDevice(heads, devs, want, now) {
+    var has = function (x) { return heads.some(function (h) { return h.device === x; }); };
+    if (want && has(want)) return want;
+    var on = function (h) { return !deviceOffline(devs[h.device], heads.filter(function (x) { return x.device === h.device; }), now); };
+    var live = heads.filter(function (h) { return h.live && on(h); })[0] || heads.filter(on)[0] || heads[0] || {};
+    return live.device || null;
+  }
+
   // ---------- the browser side ----------
-  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave }; return; }
+  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, pickDevice: pickDevice, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave }; return; }
   var W = window, CFG = null, session = null, me = null, device = null, devices = {}, heads = [], roles = {}, lastLimits = null, sessionList = {}, headAt = {};
   var store = function (s) { try { return s(); } catch (e) { return null; } };
   var ls = { get: function (k) { return store(function () { return localStorage.getItem(k); }); }, set: function (k, v) { store(function () { localStorage.setItem(k, v); }); } };
@@ -209,12 +235,12 @@
     return rest('harness_heads?select=device,run_ts,seq,live,head,updated_at&order=run_ts.desc').then(function (rows) {
       heads = rows || [];
       var hm = /[#&]device=([A-Za-z0-9_-]{1,40})/.exec(location.hash), want = hm ? hm[1] : ss.get(DEV_KEY);
-      var has = function (d) { return heads.some(function (h) { return h.device === d; }); };
-      if (!want || !has(want)) { var live = heads.filter(function (h) { return h.live; })[0]; want = (live || heads[0] || {}).device || null; }
+      want = pickDevice(heads, devices, hm ? want : (want && !deviceOffline(devices[want], heads.filter(function (h) { return h.device === want; }), Date.now()) ? want : null), Date.now());   // T7: an offline device is not opened by default
       device = want; if (want) ss.set(DEV_KEY, want);
     });
   }
   var myHeads = function () { return heads.filter(function (h) { return h.device === device; }); };
+  var offlineNow = function () { return deviceOffline(devices[device], myHeads(), Date.now()); };
   var headOf = function (ts) { return myHeads().filter(function (h) { return h.run_ts === ts; })[0] || null; };
 
   var ready = loadConfig().then(function (c) { CFG = c; return refresh(false); }).then(function (s) {
@@ -239,6 +265,11 @@
       if (m.limits_view) lastLimits = m.limits_view;
       delete m.budget; delete m.limits_view; delete m.config;   // config: GET /api/config reads it on its own
       m.ts = m.ts || ts; m.at = h && h.head ? h.head.at || null : null; headAt[ts] = h ? h.seq : null;
+      var hr = (h && h.head && h.head.run) || {};
+      if (!m.day_report && !hr.stopped && (offlineNow() || hr.unclosed)) {   // T7: not closed and nobody publishing: never Live
+        m.live = false; m.unclosed = true; m.offline = offlineNow();
+        (m.sessions || []).forEach(function (x) { if (x && (x.state === 'running' || x.state === 'starting')) x.state = 'lost'; });
+      }
       if (!rows.length) throw new Error('no data of this run on the web yet');
       return m;
     });
@@ -253,7 +284,7 @@
   function getJson(u) {
     return ready.then(function () {
       var m;
-      if (u === '/api/runs') return loadHeads().then(function () { return myHeads().map(function (h) { return Object.assign({ ts: h.run_ts }, (h.head && h.head.run) || {}, { ts: h.run_ts, device: (devices[h.device] || {}).label || h.device }); }); });
+      if (u === '/api/runs') return Promise.all([loadHeads(), loadDevices()]).then(function () { var off = offlineNow(); return myHeads().map(function (h) { return runRow(h, devices[h.device], off); }); });
       if (u === '/api/budget') { var n = myHeads()[0]; return n ? household(n.run_ts, 'budget').then(function (b) { return b || {}; }) : Promise.resolve({}); }
       if (u === '/api/limits') return webConfig().then(function (c) { return c.limits; });
       if ((m = /^\/api\/runs\/([0-9a-z_-]+)\/feed\/([a-z0-9_-]+)(?:\?after=(-?\d+))?$/.exec(u))) return readFeed(m[1], m[2], m[3] ? Number(m[3]) : -1);
@@ -351,7 +382,7 @@
         var devSig = silent + '|' + !!(d && d.controls);   // the PC fell silent, came back or switched its controls: render the buttons again
         if (lastDev !== null && devSig !== lastDev) h.change();
         lastDev = devSig;
-        if (silent) h.error('No data from ' + (d ? d.label : 'the PC') + (d && d.beat_at ? ' for ' + Math.round((Date.now() - Date.parse(d.beat_at)) / 60000) + ' min' : '') + '. Buttons need the local version.');
+        if (silent) h.error('No data from ' + (d ? d.label : 'the PC') + (d && d.beat_at ? ' for ' + Math.round((Date.now() - Date.parse(d.beat_at)) / 60000) + ' min' : '') + (offlineNow() ? ': device offline, its open runs are not closed' : '') + '. Buttons need the local version.');
         else h.open();
         if (!document.hidden) rpc('harness_view', { p_device: device }).catch(function () {});
       }).catch(function (e) { h.error('The web copy cannot be read: ' + friendly(e)); }).then(function () {

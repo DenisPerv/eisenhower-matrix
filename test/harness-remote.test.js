@@ -125,3 +125,22 @@ test('resultRows (HomeOS harness v2): only tasks with a result, oldest close fir
   assert.deepEqual(R.dayWindow('2026-12-07'), { since: '2026-12-06T23:00:00.000Z', until: '2026-12-08T00:00:00.000Z' });
   assert.equal(R.dayWindow('bad'), null);
 });
+
+test('T7: a device silent for more than 30 min is offline; its open runs are not Live, are marked, and are not opened by default', () => {
+  const now = Date.parse('2026-12-07T10:00:00Z');
+  const lap = { device: 'lap', label: 'Laptop', beat_at: '2026-11-09T12:00:00Z' }, pc = { device: 'pc', label: 'PC', beat_at: '2026-12-07T09:59:00Z' };
+  const hLap = { device: 'lap', run_ts: '2026-11-09--06-00', live: true, updated_at: '2026-11-09T12:00:00Z', head: { run: { ts: '2026-11-09--06-00' } } };
+  const hPc = { device: 'pc', run_ts: '2026-12-06--06-00', live: false, updated_at: '2026-12-06T23:50:00Z', head: { run: { ts: '2026-12-06--06-00', day_report: true } } };
+  assert.equal(R.deviceOffline(lap, [hLap], now), true);
+  assert.equal(R.deviceOffline(pc, [hPc], now), false);
+  assert.equal(R.deviceOffline(null, [], now), true, 'never seen = offline');
+  assert.equal(R.deviceOffline({ beat_at: '2026-12-07T09:40:00Z' }, [], now), false, '20 min is not offline yet');
+  const row = R.runRow(hLap, lap, true);
+  assert.equal(row.live, false); assert.equal(row.unclosed, true); assert.equal(row.offline, true); assert.equal(row.device, 'Laptop');
+  const closed = R.runRow(hPc, pc, false);
+  assert.equal(closed.unclosed, undefined, 'a closed run is just closed');
+  assert.equal(R.runRow({ device: 'pc', run_ts: 'x', live: false, head: { run: { unclosed: true } } }, pc, false).unclosed, true, 'the PC marked it not closed');
+  const devs = { lap: lap, pc: pc };
+  assert.equal(R.pickDevice([hLap, hPc], devs, null, now), 'pc', 'the live head of an offline device does not win');
+  assert.equal(R.pickDevice([hLap, hPc], devs, 'lap', now), 'lap', 'the address still opens it');
+});
