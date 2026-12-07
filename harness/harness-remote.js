@@ -126,13 +126,13 @@
   }
 
   // HomeOS harness v2 T6: the day's results. Pure: rows of items (with result = ai->result) and lists to { id, ref, title, closed_at, result },
-  // only tasks that carry a result, oldest close first. dayWindow: the UTC window of a Lisbon day (yyyy-mm-dd), wide enough for summer time.
+  // tasks that carry a result, or (before v2) a finished Do's check card body, oldest first. dayWindow: the UTC window of a Lisbon day (yyyy-mm-dd), wide enough for summer time.
   function resultRows(items, lists) {
     var names = {};
     (lists || []).forEach(function (l) { names[l.id] = l.name; });
-    return (items || []).filter(function (it) { return it && it.result && typeof it.result === 'object'; })
-      .sort(function (a, b) { return String(a.completed_at || '').localeCompare(String(b.completed_at || '')); })
-      .map(function (it) { return { id: it.id, ref: (names[it.list_id] || '?') + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result }; });
+    return (items || []).filter(function (it) { return it && ((it.result && typeof it.result === 'object') || (typeof it.card === 'string' && it.card.trim())); })
+      .sort(function (a, b) { return String(a.completed_at || a.check_at || '').localeCompare(String(b.completed_at || b.check_at || '')); })
+      .map(function (it) { return { id: it.id, ref: (names[it.list_id] || '?') + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: (it.result && typeof it.result === 'object') ? it.result : null, card: it.card || null, status: it.status || null }; });
   }
   function dayWindow(day) {
     if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(day || ''))) return null;
@@ -404,19 +404,21 @@
 
   // HomeOS harness v2 T6: ai.result of the day's closed tasks and of one task, read with the reader's own sign-in (RLS: only lists they see),
   // so the Day report shows both devices' work. ITEM_RESULT names the columns; result is ai->result.
-  var ITEM_RESULT = 'id,num,title,list_id,status,completed_at,result:ai->result';
+  var ITEM_RESULT = 'id,num,title,list_id,status,completed_at,result:ai->result,card:ai->check->>card_body,check_at:ai->check->>at';
   function listNames() { return rest('lists?select=id,name'); }
   function results(o) {
     var w = dayWindow(o && o.day);
     if (!w) return Promise.resolve([]);
     return ready.then(function () {
-      return Promise.all([rest('items?select=' + ITEM_RESULT + '&status=eq.done&category=eq.task&deleted_at=is.null&completed_at=gte.' + q(w.since) + '&completed_at=lt.' + q(w.until) + '&order=completed_at.asc&limit=300'), listNames()]);
-    }).then(function (x) { return resultRows(x[0], x[1]); });
+      return Promise.all([rest('items?select=' + ITEM_RESULT + '&status=eq.done&category=eq.task&deleted_at=is.null&completed_at=gte.' + q(w.since) + '&completed_at=lt.' + q(w.until) + '&order=completed_at.asc&limit=300'), listNames(),
+        // a Do that finished this day under the old check-card path (before v2): its check card body is its result
+        rest('items?select=' + ITEM_RESULT + '&category=eq.task&deleted_at=is.null&ai->check->>at=gte.' + q(w.since) + '&ai->check->>at=lt.' + q(w.until) + '&limit=300')]);
+    }).then(function (x) { var seen = {}, all = (x[0] || []).concat(x[2] || []).filter(function (it) { if (!it || seen[it.id]) return false; seen[it.id] = 1; return true; }); return resultRows(all, x[1]); });
   }
   function taskResult(id) {
     if (!/^[0-9a-f-]{36}$/i.test(String(id || ''))) return Promise.resolve(null);
     return ready.then(function () { return Promise.all([rest('items?select=' + ITEM_RESULT + '&id=eq.' + q(id) + '&deleted_at=is.null'), listNames()]); })
-      .then(function (x) { var it = (x[0] || [])[0]; if (!it) return null; var name = ((x[1] || []).filter(function (l) { return l.id === it.list_id; })[0] || {}).name || '?'; return { id: it.id, ref: name + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result || null }; });
+      .then(function (x) { var it = (x[0] || [])[0]; if (!it) return null; var name = ((x[1] || []).filter(function (l) { return l.id === it.list_id; })[0] || {}).name || '?'; return { id: it.id, ref: name + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result || null, card: it.card || null, status: it.status || null }; });
   }
 
   // rpc and ready: for bridge.js only (the local harness page writes Autonomy and budgets with this origin's sign-in through it)
