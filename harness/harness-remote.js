@@ -125,8 +125,23 @@
     return { device: c.device || label, limits: limitsFromRow(f.row, b.lists, c.limits && c.limits.rows), board: b, board_error: f.error || null, board_at: f.at || c.board_at || null, machine: machine, published_at: pub ? pub.published_at : null };
   }
 
+  // HomeOS harness v2 T6: the day's results. Pure: rows of items (with result = ai->result) and lists to { id, ref, title, closed_at, result },
+  // only tasks that carry a result, oldest close first. dayWindow: the UTC window of a Lisbon day (yyyy-mm-dd), wide enough for summer time.
+  function resultRows(items, lists) {
+    var names = {};
+    (lists || []).forEach(function (l) { names[l.id] = l.name; });
+    return (items || []).filter(function (it) { return it && it.result && typeof it.result === 'object'; })
+      .sort(function (a, b) { return String(a.completed_at || '').localeCompare(String(b.completed_at || '')); })
+      .map(function (it) { return { id: it.id, ref: (names[it.list_id] || '?') + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result }; });
+  }
+  function dayWindow(day) {
+    if (!/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(String(day || ''))) return null;
+    var start = Date.parse(day + 'T00:00:00Z') - 3600000;   // Lisbon is UTC+0 or UTC+1
+    return { since: new Date(start).toISOString(), until: new Date(start + 25 * 3600000).toISOString() };
+  }
+
   // ---------- the browser side ----------
-  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave }; return; }
+  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave }; return; }
   var W = window, CFG = null, session = null, me = null, device = null, devices = {}, heads = [], roles = {}, lastLimits = null, sessionList = {}, headAt = {};
   var store = function (s) { try { return s(); } catch (e) { return null; } };
   var ls = { get: function (k) { return store(function () { return localStorage.getItem(k); }); }, set: function (k, v) { store(function () { localStorage.setItem(k, v); }); } };
@@ -356,6 +371,23 @@
   // what the buttons depend on besides the session (the PC's beat, its controls switch): harness.js renders the open panel again when it changes
   function stamp() { var d = devices[device]; return d ? [!d.beat_at || Date.now() - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running', !!d.controls, me].join('|') : ''; }
 
+  // HomeOS harness v2 T6: ai.result of the day's closed tasks and of one task, read with the reader's own sign-in (RLS: only lists they see),
+  // so the Day report shows both devices' work. ITEM_RESULT names the columns; result is ai->result.
+  var ITEM_RESULT = 'id,num,title,list_id,status,completed_at,result:ai->result';
+  function listNames() { return rest('lists?select=id,name'); }
+  function results(o) {
+    var w = dayWindow(o && o.day);
+    if (!w) return Promise.resolve([]);
+    return ready.then(function () {
+      return Promise.all([rest('items?select=' + ITEM_RESULT + '&status=eq.done&category=eq.task&deleted_at=is.null&completed_at=gte.' + q(w.since) + '&completed_at=lt.' + q(w.until) + '&order=completed_at.asc&limit=300'), listNames()]);
+    }).then(function (x) { return resultRows(x[0], x[1]); });
+  }
+  function taskResult(id) {
+    if (!/^[0-9a-f-]{36}$/i.test(String(id || ''))) return Promise.resolve(null);
+    return ready.then(function () { return Promise.all([rest('items?select=' + ITEM_RESULT + '&id=eq.' + q(id) + '&deleted_at=is.null'), listNames()]); })
+      .then(function (x) { var it = (x[0] || [])[0]; if (!it) return null; var name = ((x[1] || []).filter(function (l) { return l.id === it.list_id; })[0] || {}).name || '?'; return { id: it.id, ref: name + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result || null }; });
+  }
+
   // rpc and ready: for bridge.js only (the local harness page writes Autonomy and budgets with this origin's sign-in through it)
-  W.HarnessTransport = { getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, whoami: function () { return me; } };
+  W.HarnessTransport = { getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();

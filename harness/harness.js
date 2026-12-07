@@ -936,6 +936,7 @@ function openDayReport(auto){
   PO.classList.remove('rise');void PO.offsetWidth;if(auto&&!reduce.matches)PO.classList.add('rise');
   var tot=S.reduce(function(a,s){return addTok(a,s.allTok)},ZERO),totc=tot.cost,day=D.day;
   panelHead('Day report');var b=panelBody();b.classList.add('rep');
+  var s0=secHead(b,'Done, with results',0);fillResults(s0);
   var s1=secHead(b,'How the day closed',0);var closed=D.day_report?(D.day_report.match(/^Closed:\s*(.*)$/m)||[])[1]:null;
   s1.appendChild(el('p','outc',LIVE?'The day is still running. This report fills as it goes; the written report comes at its close.':(closed?closed.replace(/\.$/,'').replace(/^./,function(c){return c.toUpperCase()})+'. ':'No day report was written. ')+(D.stop?'Recorded stop: '+D.stop+'. ':'')+'The last session ended '+fm(T1)+'.'));var pb=el('button','btn','Print');pb.type='button';pb.onclick=function(){window.print()};s1.appendChild(pb);
   var decs=D.decisions.map(function(l){var m=l.match(/^(\d\d:\d\d) ([\s\S]*)$/),t=m?m[2]:l,w=t.match(/^(mother-[a-z0-9_-]+):\s*/);return{hm:m?m[1]:'',who:w?w[1]:'master',text:w?t.slice(w[0].length):t}});
@@ -952,8 +953,26 @@ function openDayReport(auto){
   var sus=D.suspects||[];if(sus.length){var ds=el('details','nt');ds.appendChild(el('summary',null,sus.length+' more look like duplicates or dead tasks to the scan'));var us=el('ul','mdl');sus.forEach(function(x){us.appendChild(el('li',null,x.ref.replace('HomeOS - ','')+': '+x.reason))});ds.appendChild(us);s6.appendChild(ds)}
   var wh=null;if(D.day_report){wh=el('details','nt');wh.id='dr-full';wh.appendChild(el('summary',null,'The whole report as written'));wh.appendChild(md(D.day_report));b.appendChild(wh)}
   var km=el('div','rkm'),kl=function(a){var d=el('div','hstats');a.forEach(function(x){var c=el('div');c.appendChild(el('b',null,x[0]));c.appendChild(el('span',null,x[1]));d.appendChild(c)});km.appendChild(d)};kl([[String(S.length),'Sessions'],[usd(totc),'At API prices'],[String(decs.length),'Decisions recorded']]);kl([[String(day.done.length),'Tasks done'],[String(nt.length),'Not taken']]);b.insertBefore(km,b.firstChild);
-  [s6,s5,s3,s4,s2,s1].concat(wh?[wh]:[]).forEach(function(x,i){x.style.setProperty('--i',i);b.appendChild(x)});
+  [s0,s6,s5,s3,s4,s2,s1].concat(wh?[wh]:[]).forEach(function(x,i){x.style.setProperty('--i',i);b.appendChild(x)});
   openPanel('report');if(!auto){var f=$('p-title');if(f)f.focus()}else $('sr').textContent='Day report opened.'}
+
+/* ---------- results (harness v2 T6): what each closed task brought. The web page reads ai.result from the database for both devices
+   (HarnessTransport.results / taskResult); the local page reads the Done section the close wrote into day-report.md. ---------- */
+function reportDone(src){var out=[];if(!src)return out;var sec=String(src).split(/\n(?=## )/).filter(function(s){return /^## Done\b/.test(s)})[0];if(!sec)return out;
+  sec.split(/\n(?=### )/).slice(1).forEach(function(e){var ls=e.split('\n'),id=(e.match(/<!-- task:([0-9a-f-]{36}) -->/i)||[])[1]||null;out.push({id:id,head:ls[0].replace(/^### /,''),md:ls.slice(1).join('\n').replace(/<!-- task:[^>]*-->/,'').replace(/^- \[Result page\]\([^)]*\)\s*$/m,'').trim()})});return out}
+function resultMd(r){if(!r)return'Closed with no result record (by a person, or before harness v2).';var L=[];if(r.goal)L.push('**Goal:** '+r.goal,'');L.push(r.done||'(no summary)','');
+  if((r.checks||[]).length)L.push('- Checks: '+r.checks.join('; '));if((r.artifacts||[]).length)L.push('- Artifacts: '+r.artifacts.map(function(a){return'['+String(a.path).replace(/[[\]]/g,'')+']('+a.url+')'}).join(', '));
+  if((r.deviations||[]).length)L.push('- Deviations: '+r.deviations.join('; '));if(r.left)L.push('- Left: '+r.left);if((r.follow_ups||[]).length)L.push('- Follow-ups: '+r.follow_ups.join(', '));
+  L.push('- Path: '+((r.path||[]).join(' \u2192 ')||'?')+((r.sessions||[]).length?' \u00b7 sessions: '+r.sessions.map(function(s){return s.name}).filter(Boolean).join(', '):'')+(r.cost!=null?' \u00b7 $'+r.cost:'')+(r.closed_at?' \u00b7 closed '+String(r.closed_at).slice(0,16).replace('T',' '):''));return L.join('\n')}
+function fromRow(x){return{id:x.id,head:String(x.ref||'').replace('HomeOS - ','')+(x.title?' \u00b7 '+x.title:''),md:resultMd(x.result)}}
+function dayResults(){var local=function(){return reportDone(D.day_report)};if(TRX&&TRX.results)return TRX.results({day:String(D.ts).slice(0,10)}).then(function(r){return r&&r.length?r.map(fromRow):local()},function(){return local()});return Promise.resolve(local())}
+function fillResults(sec){var w=el('p','sub','Reading the results\u2026');sec.appendChild(w);dayResults().then(function(rs){w.remove();sec.querySelector('h3').textContent='Done, with results: '+rs.length;
+  if(!rs.length){sec.appendChild(el('p',null,LIVE?'Nothing closed yet today. Results show here as tasks close.':'Nothing was closed this day, or the report was written before results existed.'));return}
+  rs.forEach(function(x){var d=el('details','nt res');var sm=el('summary');sm.appendChild(el('b',null,x.head));d.appendChild(sm);d.appendChild(md(x.md));if(x.id){var a=el('a','lk','Open its result page');a.href='#task='+x.id;d.appendChild(a)}sec.appendChild(d)})})}
+function openResult(id){opener=document.activeElement&&document.activeElement!==document.body?document.activeElement:$('prof');restoreSize();state.sel=null;markSel();panelHead('Task result','What the task brought, as its sessions recorded it.');var b=panelBody();b.classList.add('rep');var w=el('p','sub','Reading the result\u2026');b.appendChild(w);openPanel('result');
+  var local=function(){var x=reportDone(D.day_report).filter(function(r){return r.id===id})[0];return x||null};
+  var p=TRX&&TRX.taskResult?TRX.taskResult(id).then(function(r){return r?fromRow(r):local()},function(){return local()}):Promise.resolve(local());
+  p.then(function(x){w.remove();if(!x){b.appendChild(el('p',null,'No result for this task in this day\u2019s report. The web page reads every task\u2019s result from the board; this page only has the days it ran.'));return}$('p-title').textContent=x.head;b.appendChild(md(x.md));var bk=el('button','lk','Day report');bk.type='button';bk.onclick=function(){openDayReport()};b.appendChild(bk);var f=$('p-title');if(f)f.focus()})}
 
 function renderDecisions(){panelHead('Decisions','The master\u2019s and the mothers\u2019 decisions, oldest first.');var b=panelBody();b.tabIndex=0;if(!D.decisions.length)b.appendChild(el('p',null,'No decision recorded yet.'));D.decisions.forEach(function(x){var m=x.match(/^(\d\d:\d\d) ([\s\S]*)$/);var li=el('div','dec');li.appendChild(el('time',null,m?m[1]:''));var w=el('div','md');w.innerHTML=mdInline(m?m[2]:x);li.appendChild(w);b.appendChild(li)});
   b.appendChild(el('h3',null,'What woke the master'));if(!D.wakes)b.appendChild(el('p',null,'Not recorded: this run is from before the monitor log.'));else if(!D.wakes.length)b.appendChild(el('p',null,'No wake yet.'));else{var u=el('ul','mdl');D.wakes.forEach(function(w){u.appendChild(el('li',null,w.at+' '+w.event+(w.list?', '+w.list:'')+(w.num?' #'+w.num:'')+(w.why?': '+w.why:'')))});b.appendChild(u)}openPanel('decisions')}
@@ -1263,7 +1282,7 @@ $('replay').onclick=function(){stopPlay();state.reportSeen=false;state.climb=nul
   requestAnimationFrame(function(){requestAnimationFrame(function(){STAGE.classList.remove('snap');document.documentElement.classList.remove('snap');startPlay()})})};
 $('skip').onclick=function(e){e.preventDefault();var r=document.querySelector(VIEW==='classic'?'.wfr':'#tree .row');if(r)r.focus()};
 function fromHash(){var m=location.hash.match(/[#&]s=([^&]+)/);return m&&byName[decodeURIComponent(m[1])]?decodeURIComponent(m[1]):null}
-window.addEventListener('hashchange',function(){var rm=location.hash.match(/run=([0-9a-z_-]+)/i);if(rm&&rm[1]!==D.ts){location.reload();return}var n=fromHash();if(n&&n!==state.sel)select(n)});
+window.addEventListener('hashchange',function(){var rm=location.hash.match(/run=([0-9a-z_-]+)/i);if(rm&&rm[1]!==D.ts){location.reload();return}var tk=location.hash.match(/[#&]task=([0-9a-f-]{36})/i);if(tk){openResult(tk[1]);return}var n=fromHash();if(n&&n!==state.sel)select(n)});
 function measure(){W=innerWidth;H=innerHeight;G.mob=W<760;placeDocks();DPR=Math.min(devicePixelRatio||1,1.5);cv.width=W*DPR;cv.height=H*DPR;applySize();readPos();bakeScene();req()}
 var rz;window.addEventListener('resize',function(){clearTimeout(rz);rz=setTimeout(measure,120)});
 reduce.addEventListener('change',function(){stopPlay()});
@@ -1271,6 +1290,7 @@ M=newModel();buildStage();buildTree();buildDocks();buildLegend();M=newModel();mo
 viewLabel();buildWf();applyLayout();measure();syncTransport();
 setT(T1,false);setPlayLabel();
 var dl=fromHash();if(dl)select(dl);
+var tm=location.hash.match(/[#&]task=([0-9a-f-]{36})/i);if(tm)openResult(tm[1]);else if(/[#&]view=report\b/.test(location.hash))openDayReport(true);
 syncTime();
 if(LIVE)startLive();
 connectEvents();pollBudget();setInterval(pollBudget,60000);

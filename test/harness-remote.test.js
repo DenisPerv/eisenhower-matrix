@@ -114,3 +114,14 @@ test('rowAfterSave (db/041): the whole form keeps other lists; mothers at once i
   assert.throws(() => R.rowAfterSave(prev, { scope: 'machine', payload: { max_mothers: 4 } }, null), /no PC/);
   assert.deepEqual(prev.devices, { Laptop: { max_mothers: 1 } }, 'the input is not changed');
 });
+
+test('resultRows (HomeOS harness v2): only tasks with a result, oldest close first, the ref from the list name; dayWindow covers a Lisbon day', () => {
+  const rows = R.resultRows([
+    { id: 'b', num: 2, title: 'Two', list_id: L1, completed_at: '2026-12-07T15:00:00Z', result: { v: 1, kind: 'done', done: 'x' } },
+    { id: 'a', num: 1, title: 'One', list_id: L2, completed_at: '2026-12-07T09:00:00Z', result: { v: 1, kind: 'accepted', done: 'y' } },
+    { id: 'c', num: 3, title: 'Closed by hand', list_id: L1, completed_at: '2026-12-07T10:00:00Z', result: null },
+  ], [{ id: L1, name: 'HomeOS - Games' }, { id: L2, name: 'HomeOS - Tasks' }]);
+  assert.deepEqual(rows.map((r) => [r.id, r.ref]), [['a', 'HomeOS - Tasks #1'], ['b', 'HomeOS - Games #2']]);
+  assert.deepEqual(R.dayWindow('2026-12-07'), { since: '2026-12-06T23:00:00.000Z', until: '2026-12-08T00:00:00.000Z' });
+  assert.equal(R.dayWindow('bad'), null);
+});
