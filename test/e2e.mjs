@@ -391,12 +391,14 @@ const undo = T => T.click('.toast button');
 // so a test that goes on with the board behind closes the window itself
 const afterSave = async T => { await sleep(300); await closeDialogs(T); };
 const toastText = T => T.text('.toast span');
-async function dialogSave(T, fields) {
+// keep: the check that follows needs the window the page shows next (a refused save or a clash reopens it with the text),
+// so nothing is closed here; without it a fast answer was closed by afterSave before the check looked
+async function dialogSave(T, fields, keep) {
   if (!(await T.wait('!!document.querySelector("dialog[open] #fs")'))) throw new Error('the task window did not open; page errors: ' + (T.errors.slice(-2).join(' / ') || 'none'));
   await T.ev(`(()=>{const d=document.querySelector('dialog[open]');const f=${JSON.stringify(fields)};
     if(f.title!==undefined)d.querySelector('#ft').textContent=f.title; if(f.notes!==undefined)d.querySelector('#fn').textContent=f.notes;
     if(f.list)d.querySelector('#fl').value=f.list; d.querySelector('#fs').click();return true})()`);
-  await afterSave(T);
+  if (!keep) await afterSave(T);
 }
 
 async function gData() {
@@ -533,10 +535,10 @@ async function gSync() {
   await M.ev('dispatchEvent(new Event("focus")),true'); await sleep(1500);
   await M.click(`[data-card="${x.id}"]`); await M.wait('!!document.querySelector("dialog[open] #fs")');
   await AN.rest('PATCH', 'items?id=eq.' + x.id, { title: `${RUN} hers again` });
-  await dialogSave(M, { title: `${RUN} his text` });
+  await dialogSave(M, { title: `${RUN} his text` }, true);
   const kept = await M.wait(`!!document.querySelector('dialog[open] .note') && document.querySelector('dialog[open] #ft').textContent==="${RUN} his text"`, 10000);
   check(G, 'conflict with a clash: the window reopens with his text and says what changed', kept && (await item(x.id)).title === `${RUN} hers again`);
-  await M.ev('document.querySelector("dialog[open]")?.close(),true');
+  await closeDialogs(M);
   // a poll while the window is open: her change to another field arrives, his title still lands, hers stays
   await M.ev('dispatchEvent(new Event("focus")),true'); await sleep(1500);
   await M.click(`[data-card="${x.id}"]`); await M.wait('!!document.querySelector("dialog[open] #fs")');
@@ -999,7 +1001,7 @@ async function gErrors() {
   const G = 'errors', T = await maksymPage();
   await pick(T, ST.id);
   await T.click('[data-add="C"]');
-  await dialogSave(T, { title: `${RUN} sensitive`, notes: 'pay 4111 1111 1111 1111', list: ST.id });
+  await dialogSave(T, { title: `${RUN} sensitive`, notes: 'pay 4111 1111 1111 1111', list: ST.id }, true);
   const msg = await T.wait('/card number/.test((document.querySelector("dialog[open] #fe")||{}).textContent||"")', 10000);
   check(G, 'a card number in the body: the window stays open with the database\'s message', msg && await T.ev('/4111/.test(document.querySelector("dialog[open] #fn").textContent)'));
   await T.shot('errors-sensitive-maksym-1440x900');
@@ -1133,10 +1135,12 @@ async function gUi() {
       await T.ev(`${r4c}?.querySelector('.sub')?.textContent`));
     await T.ev(`(${r4c}.click(),true)`); await T.wait('!!document.querySelector("dialog[open] #ft")', 5000);
     check(G, `${who}: the task window shows the number (Card layout) and no Sources while Source is off (round 4, items 3, 5)`,
-      await T.ev(`(document.getElementById('fwho')?.textContent||'')===${r4c}.querySelector('.ref').textContent&&!document.querySelector('dialog[open] #srcs')`), await T.ev(`document.getElementById('fwho')?.textContent`));
+      await T.ev(`(document.querySelector('dialog[open] #fref')?.textContent||'')===${r4c}.querySelector('.ref').textContent&&!document.querySelector('dialog[open] #srcs')`), await T.ev(`document.querySelector('dialog[open] #fref')?.textContent`));
+    // Card layout v3: the number is its own block (#fref); the info line (#fwho: Created, By) is on the formatting row only when
+    // Card layout shows one of them, so its place is checked when it is there
     // edit window, items 2-3: no For; the number sits on the formatting row (right at 1440, under the buttons at 390); the quadrant
     // buttons (2026-11-07) are there, four in one row that fits
-    const rowAt = `(()=>{const d=document.querySelector('dialog[open] .tk-card')||document.querySelector('dialog[open]'),f=d.querySelector('.fbar .fmt'),w=d.querySelector('.fbar #fwho');if(!f||!w)return null;const a=f.getBoundingClientRect(),b=w.getBoundingClientRect();return {same:Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<=4,below:b.top>=a.bottom-1,right:b.left>a.right,fits:(()=>{const o=document.querySelector('dialog[open]');return o.scrollWidth<=o.clientWidth&&d.querySelector('.fbar').scrollWidth<=d.querySelector('.fbar').clientWidth+1})(),fq:d.querySelectorAll('.fquad [data-fq]').length,fqFits:(()=>{const q=d.querySelector('.fquad');return !!q&&q.scrollWidth<=q.clientWidth+1})(),forText:d.querySelector('#fwho').textContent.split(' ').includes('For'),qRow:(()=>{const q=d.querySelector('.fbar .fquad'),r=d.querySelector('.fbar');if(!q)return null;const c=q.getBoundingClientRect(),g=r.getBoundingClientRect();return {same:Math.abs((a.top+a.bottom)/2-(c.top+c.bottom)/2)<=4,centred:Math.abs((c.left+c.right)/2-(g.left+g.right)/2)<=2,between:c.left>a.right&&c.right<b.left}})()}})()`;
+    const rowAt = `(()=>{const d=document.querySelector('dialog[open] .tk-card')||document.querySelector('dialog[open]'),f=d.querySelector('.fbar .fmt'),w=d.querySelector('.fbar #fwho');if(!f)return null;const a=f.getBoundingClientRect(),b=w?w.getBoundingClientRect():null;return {who:!!w,same:!b||Math.abs((a.top+a.bottom)/2-(b.top+b.bottom)/2)<=4,below:!b||b.top>=a.bottom-1,right:!b||b.left>a.right,fits:(()=>{const o=document.querySelector('dialog[open]');return o.scrollWidth<=o.clientWidth&&d.querySelector('.fbar').scrollWidth<=d.querySelector('.fbar').clientWidth+1})(),fq:d.querySelectorAll('.fquad [data-fq]').length,fqFits:(()=>{const q=d.querySelector('.fquad');return !!q&&q.scrollWidth<=q.clientWidth+1})(),forText:(w?w.textContent:'').split(' ').includes('For'),qRow:(()=>{const q=d.querySelector('.fbar .fquad'),r=d.querySelector('.fbar');if(!q)return null;const c=q.getBoundingClientRect(),g=r.getBoundingClientRect();return {same:Math.abs((a.top+a.bottom)/2-(c.top+c.bottom)/2)<=4,centred:Math.abs((c.left+c.right)/2-(g.left+g.right)/2)<=2,between:c.left>a.right&&(!b||c.right<b.left)}})()}})()`;
     const wide = await T.ev(rowAt);
     check(G, `${who}: task window at 1440: four quadrant buttons, no For, the info line on the formatting row, right of the buttons (edit window, items 2-3)`, !!wide && wide.same && wide.right && wide.fq === 4 && wide.fqFits && !wide.forText, JSON.stringify(wide));
     // one row (Anastasiia, 2026-11-07): formatting left, the quadrant buttons centred between it and the number, the number right
@@ -2724,10 +2728,14 @@ async function gTagsFavs(G, T, tl, bl) {
   const twState = () => T.ev(`[...document.querySelectorAll('dialog[open] .tgg[data-tgg]')].map(g=>({id:g.dataset.tgg,open:!g.classList.contains('shut'),star:!!g.querySelector('.tgg-h .star')}))`);
   const favOk = (s, f) => s.length > 0 && s.every(g => g.open === f.includes(g.id) && g.star === f.includes(g.id));
   const sh3 = s => s.map(g => (g.open ? '+' : '-') + (g.star ? '*' : '')).join('');
+  // Card layout v3 (core taskTagListOrder): the task window shows my ★ lists first, then the others, each part in the Tags window's order
+  const twOrder = (s, f) => { const ids = s.map(g => g.id), o = (po && po.tagListOrder) || [], fav = new Set(f || []), at = id => { const i = o.indexOf(id); return i < 0 ? Infinity : i; };
+    const want = ids.map((id, i) => ({ id, i })).sort((a, b) => (fav.has(b.id) - fav.has(a.id)) || (at(a.id) - at(b.id)) || (a.i - b.i)).map(x => x.id);
+    return !!po && ids.join() === want.join() && ids.indexOf(tl.id) >= 0 && ids.indexOf(tl.id) < ids.indexOf(S) && ids.indexOf(S) < ids.indexOf(bl.id); };
   await openTask();
   let st = await twState();
   check(G, 'task window: both ★ lists (mine and the shared one) open with ★ on their heads, every other list closed (V11)', !!fv && favOk(st, fv) && !!st.find(g => g.id === S)?.open && !!st.find(g => g.id === tl.id)?.open && !st.find(g => g.id === bl.id)?.open, sh3(st));
-  check(G, 'task window: the same order as the Tags window (the shared list between my two test lists)', trio(st.map(g => g.id)));
+  check(G, 'task window: ★ lists first, then the others, each part in the Tags window order (my first test list, the shared one, my second)', twOrder(st, fv), sh3(st));
   await T.theme('dark'); await T.ev("(document.documentElement.dataset.theme='dark',true)"); await sleep(350);
   await T.ev(`(document.querySelector('dialog[open] .tgg[data-tgg="${S}"]')?.scrollIntoView({block:'center'}),true)`); await sleep(150);
   await T.shot('tagpick-favs-1440x900-dark');
@@ -2739,7 +2747,7 @@ async function gTagsFavs(G, T, tl, bl) {
   // after a reload: the same order in both windows, the same favourites open, the list opened by the chevron closed again
   await closeDialogs(T); await sleep(1500); await T.reload(); await T.ready(); await pick(T, ST.id);
   await openTask(); st = await twState();
-  check(G, 'after a reload: the task window keeps the order and opens the ★ lists only (the chevron-opened list is closed again) (V11)', trio(st.map(g => g.id)) && !!fv && favOk(st, fv), sh3(st));
+  check(G, 'after a reload: the task window keeps the order and opens the ★ lists only (the chevron-opened list is closed again) (V11)', twOrder(st, fv) && !!fv && favOk(st, fv), sh3(st));
   check(G, 'after a reload: the Tags window keeps the shared list between my two test lists, every tray open', await openTagsW() && trio(await tagsDom()) && await T.ev('!document.querySelector("dialog[open] .tgl.shut")'));
   // unstar the shared list: it starts closed in the next task window
   await T.click(`dialog[open] [data-fav="${S}"]`);
@@ -3203,14 +3211,14 @@ async function gRequest() {
     const txt = await T.text('#app');
     check(G, 'sent: the coffee break, "Your request is sent. We\'ll let you in soon." and the request time', sent && await T.has('#app svg.coffee') && txt.includes('Your request is sent. We\'ll let you in soon.') && txt.includes(reqLocal(REQ_AT)) && txt.includes(REQ_EMAIL), txt.slice(0, 120));
     check(G, 'sent: my_access_request, request_access, my_access_request, each with the user\'s token and the publishable key',
-      rpcs().join() === 'my_access_request,request_access,my_access_request' && S.calls.filter(c => c.path.startsWith('/rest/')).every(c => c.bearer === 'Bearer e2e-access' && c.apikey), rpcs().join());
-    check(G, 'no board data is read (only auth and the two access RPCs)', S.calls.every(c => /^\/auth\/v1\/(authorize|token|logout)$/.test(c.path) || /^\/rest\/v1\/rpc\/(my_access_request|request_access)$/.test(c.path)), S.calls.map(c => c.path).join(' '));
+      rpcs().join() === 'my_access_request,request_access,my_access_request,my_telegram_link' && S.calls.filter(c => c.path.startsWith('/rest/')).every(c => c.bearer === 'Bearer e2e-access' && c.apikey), rpcs().join());
+    check(G, 'no board data is read (only auth and the two access RPCs)', S.calls.every(c => /^\/auth\/v1\/(authorize|token|logout)$/.test(c.path) || /^\/rest\/v1\/rpc\/(my_access_request|request_access|my_telegram_link)$/.test(c.path)), S.calls.map(c => c.path).join(' '));
     await reqShots(T, G, 'sent');
 
     // a reload keeps the session (this tab) and writes nothing
     S.calls.length = 0; S.mine = () => [200, [pending]];
     await T.reload();
-    check(G, 'reload: the pending request again, without a second request_access', await T.wait(is('sent')) && rpcs().join() === 'my_access_request', rpcs().join());
+    check(G, 'reload: the pending request again, without a second request_access', await T.wait(is('sent')) && rpcs().join() === 'my_access_request,my_telegram_link', rpcs().join());
 
     S.mine = () => [200, Object.assign({}, pending, { status: 'approved', decided_at: REQ_DECIDED })];
     await T.reload();
