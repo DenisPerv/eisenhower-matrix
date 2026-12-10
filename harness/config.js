@@ -3,7 +3,7 @@
    Notifications and Machine removed and the mothers cap moved to Workload (Maksym, 2026-11-11). Lists (2026-11-13) holds the board's
    List settings except Stage report - Autonomy, Intake (e2e, project folder, Telegram), monthly budget and the list brief -
    written through the same RPCs as the board (set_autonomy, set_intake, set_project_dir, set_list_brief, set_budget); it replaced the
-   Autonomy and Budgets tabs. Workload limits are the person's own DB row (db/041); each PC syncs it into its limits file.
+   Autonomy and Budgets tabs. A list's form has no Save button since 2026-12-10: a changed field saves by itself (listForm). Workload limits are the person's own DB row (db/041); each PC syncs it into its limits file.
    Reads GET /api/config. Writes this device's limits file through the page's own POST /api/limits (Workload: mothers, lists, Reset all), and
    Autonomy and budgets with the person's own board sign-in: set_autonomy and set_budget through the board bridge (a hidden frame of
    http://localhost:8788/harness/bridge.html), or straight through HarnessTransport.rpc on the web copy (never the bridge there). homeos-agent never
@@ -24,7 +24,7 @@
   };
   var ORDER = ['project_rules', 'guided', 'ai_brain'];   // the modes a person picks (Maksym 2026-11-11: Project rules, Mixed, AI Brain); 'guided' is Mixed in the DB
   var TABS = [['workload', 'Workload'], ['lists', 'Lists'], ['routing', 'Model routing']];
-  var S = { tab: 'workload', filter: 'all', series: 'overall', range: 'month', data: null, error: null, cursor: null, opt: { mode: {}, cap: {} } };
+  var S = { tab: 'workload', filter: 'all', series: 'overall', range: 'month', data: null, error: null, cursor: null, opt: { mode: {}, cap: {}, set: {} } };
   var web = function () { return !!(window.HarnessTransport && typeof window.HarnessTransport.rpc === 'function'); };
   var WEBST = function () { return S.data && S.data.web && S.data.web.state ? S.data.web : null; };
 
@@ -216,51 +216,122 @@
     if (/(^|[\\/])\.\.([\\/]|$)/.test(d) || /[\u0000-\u001f]/.test(d)) return 'The project folder may not contain ".." or control characters.';
     return '';
   }
+  /* A list's form saves by itself (Anastasiia 2026-12-10: a changed field was lost when nobody pressed Save). A tick or a pick saves at once;
+     typed text saves when the field is left and LF_WAIT ms after the last key. One save in flight per form, a later change waits behind it;
+     a failed save keeps the field's value and goes again on the next change or on Retry. The form's node is kept across reads (LF), so a
+     read that comes back while the person types never takes the text, the focus or the open form away. */
+  var LF = {}, LF_WAIT = 1000;
+  function hhmm(t) { var d = new Date(t), p = function (n) { return String(n).padStart(2, '0'); }; return p(d.getHours()) + ':' + p(d.getMinutes()); }
   function listForm(l) {
-    var cap = capOf(l.slug), spent = spentOf(l.slug), it = l.intake || {}, bt = l.brief_texts || {};
+    var cap = capOf(l.slug), it = l.intake || {}, bt = l.brief_texts || {};
     var d = el('details', 'cfg-lf'); d.dataset.slug = l.slug; var sm = el('summary');
-    sm.appendChild(el('b', null, l.name)); sm.appendChild(modeEl(l.mode)); sm.appendChild(el('span', 'cfg-st', cap != null ? money(spent) + ' of ' + moneyShort(cap) + ' this month' : 'no budget'));
     d.appendChild(sm);
-    var g = el('div', 'cfg-lf-g');
-    var field = function (label, input, hint, wide) { var w = el('label', 'cfg-lf-f' + (wide ? ' wide' : '')); w.appendChild(el('span', null, label)); w.appendChild(input); if (hint) w.appendChild(el('small', null, hint)); g.appendChild(w); return input; };
+    var g = el('div', 'cfg-lf-g'), lastW = null;
+    var field = function (label, input, hint, wide) { var w = el('label', 'cfg-lf-f' + (wide ? ' wide' : '')); w.appendChild(el('span', null, label)); w.appendChild(input); if (hint) w.appendChild(el('small', null, hint)); g.appendChild(w); lastW = w; return input; };
+    var errEl = function () { var s = el('small', 'cfg-err'); s.setAttribute('role', 'alert'); s.hidden = true; lastW.appendChild(s); return s; };
     var box = function (on) { var c = el('input'); c.type = 'checkbox'; c.checked = !!on; return c; };
     var sel = el('select', 'cfg-sel'); sel.dataset.f = 'mode';
     ORDER.concat(ORDER.indexOf(l.mode) < 0 ? [l.mode] : []).forEach(function (m) { var o = el('option', null, (MODES[m] || MODES.guided).n + (m === 'guided' ? ' (default)' : '')); o.value = m; if (m === l.mode) o.selected = true; if (ORDER.indexOf(m) < 0) o.disabled = true; sel.appendChild(o); });
-    field('Autonomy', sel, l.effective !== l.mode ? 'Runs as ' + (MODES[l.effective] || MODES.guided).n + ': ' + (l.why || []).join('; ') : (l.set_by ? 'Set by ' + l.set_by : 'Default'));
+    sel.value = l.mode;
+    field('Autonomy', sel, ' '); var modeHint = lastW.lastChild;
     var e2e = field('Agent runs e2e', box(it.e2e_self)); e2e.dataset.f = 'e2e';
     var tg = field('Notify on Telegram', box(it.notify_telegram)); tg.dataset.f = 'tg';
     var dir = el('input'); dir.type = 'text'; dir.maxLength = 260; dir.placeholder = 'Empty = HomeOS'; dir.value = l.project_dir || ''; dir.dataset.f = 'dir';
-    field('Project folder', dir, 'Empty = HomeOS. Without CLAUDE.md, rules or hooks there, Project rules acts as Mixed.');
+    field('Project folder', dir, 'Empty = HomeOS. Without CLAUDE.md, rules or hooks there, Project rules acts as Mixed.'); var dirErr = errEl();
     var capIn = el('input', 'cfg-num cfg-money'); capIn.type = 'number'; capIn.min = '0'; capIn.max = '100000'; capIn.step = '1'; capIn.placeholder = 'Not set'; capIn.value = cap != null ? String(cap) : ''; capIn.dataset.f = 'cap';
-    field('Monthly budget, $', capIn, money(spent) + ' spent this month. Empty = no cap.');
+    field('Monthly budget, $', capIn, ' '); var capHint = lastW.lastChild, capErr = errEl();
     var tas = {};
     LIST_BRIEF.forEach(function (k) { var ta = el('textarea'); ta.rows = 3; ta.maxLength = 8000; ta.value = bt[k[0]] || ''; ta.dataset.f = 'brief-' + k[0]; tas[k[0]] = ta; field('Brief: ' + k[1], ta, null, true); });
     d.appendChild(g);
-    var acts = el('div', 'cfg-acts'), save = el('button', 'btn', 'Save'), msg = el('span', 'cfg-msg', 'No changes'); save.type = 'button'; save.disabled = true; msg.setAttribute('role', 'status');
-    acts.appendChild(save); acts.appendChild(msg); d.appendChild(acts);
-    var inputs = [sel, e2e, tg, dir, capIn].concat(LIST_BRIEF.map(function (k) { return tas[k[0]]; }));
+    var acts = el('div', 'cfg-acts'), msg = el('span', 'cfg-msg', 'Changes save on their own.'); msg.setAttribute('role', 'status'); msg.dataset.f = 'status';
+    acts.appendChild(msg); d.appendChild(acts);
+    var typed = [dir, capIn].concat(LIST_BRIEF.map(function (k) { return tas[k[0]]; })), inputs = [sel, e2e, tg].concat(typed);
     if (!l.id) inputs.forEach(function (x) { x.disabled = true; x.title = 'Restart the page server: it does not send list ids yet.'; });
+    // the summary line and the two hints that show saved values
+    var head = function () {
+      var spent = spentOf(l.slug);
+      sm.textContent = ''; sm.appendChild(el('b', null, l.name)); sm.appendChild(modeEl(l.mode)); sm.appendChild(el('span', 'cfg-st', cap != null ? money(spent) + ' of ' + moneyShort(cap) + ' this month' : 'no budget'));
+      modeHint.textContent = l.effective !== l.mode ? 'Runs as ' + (MODES[l.effective] || MODES.guided).n + ': ' + (l.why || []).join('; ') : (l.set_by ? 'Set by ' + l.set_by : 'Default');
+      capHint.textContent = money(spent) + ' spent this month. Empty = no cap.';
+    };
+    head();
+    var capText = function (c) { return c != null ? String(c) : ''; };
+    var saved = function () { var i = l.intake || {}, b = l.brief_texts || {}, o = { mode: l.mode, e2e: !!i.e2e_self, tg: !!i.notify_telegram, dir: l.project_dir || '', cap: capText(cap), brief: {} }; LIST_BRIEF.forEach(function (k) { o.brief[k[0]] = b[k[0]] || ''; }); return o; };
     var form = function () { var b = {}; LIST_BRIEF.forEach(function (k) { b[k[0]] = tas[k[0]].value; }); return { mode: sel.value, e2e: e2e.checked, tg: tg.checked, dir: dir.value, cap: capIn.value.trim() === '' ? null : Number(capIn.value), brief: b }; };
-    var dirty = function () { var n = l.id ? listChanges(l, form(), cap).length : 0; save.disabled = !n; msg.className = 'cfg-msg'; msg.textContent = n ? 'Unsaved changes' : 'No changes'; };
-    g.addEventListener('input', dirty); g.addEventListener('change', dirty);
-    save.onclick = function () {
-      var f = form(), calls = listChanges(l, f, cap), err = dirError(f.dir) || budgetError(l.slug, f.cap, capOf);
-      if (err) { msg.className = 'cfg-msg bad'; msg.textContent = err + ' Not saved.'; return; }
-      save.disabled = true; msg.className = 'cfg-msg'; msg.textContent = 'Saving with your board sign-in…'; writeStart();
-      calls.reduce(function (pr, c) { return pr.then(function () { return boardRpc(c[0], c[1]); }); }, Promise.resolve()).then(function () {
-        l.mode = f.mode; if (!l.why || !l.why.length) l.effective = f.mode; S.opt.mode[l.id] = { mode: f.mode, at: Date.now() };
-        l.intake = { e2e_self: f.e2e, notify_telegram: f.tg }; l.project_dir = f.dir.trim() || null; l.brief_texts = f.brief;
-        if (f.cap !== cap) { setCap(l.slug, l.id, f.cap); S.opt.cap[l.slug] = { cap: f.cap, list_id: l.id, at: Date.now() }; cap = f.cap; }
-        writeEnd(); msg.textContent = l.name + ': saved on the board.';
-      }, function (e) {
-        writeEnd(); save.disabled = false; msg.className = 'cfg-msg bad';
-        msg.textContent = l.name + ' not saved: ' + (/not allowed|household people/.test(e.message) ? 'only its owner or an editor who is a household person may change these' + (l.owner ? ' (owner: ' + l.owner + ')' : '') : e.message) + '. What was saved before the error stays.';
-      });
+    var show = function (s, t) { s.textContent = t || ''; s.hidden = !t; };
+    // a field that may not be saved says why beside itself and is left out of the save: f gets its saved value back, so nothing is sent for it
+    var check = function (f) {
+      var de = dirError(f.dir), ce = capIn.validity && capIn.validity.badInput ? 'A cap is a number from 0 to 100000.' : budgetError(l.slug, f.cap, capOf);
+      show(dirErr, de && de + ' Not saved.'); show(capErr, ce && ce + ' Not saved.');
+      if (de) f.dir = l.project_dir || ''; if (ce) f.cap = cap;
+      return !!(de || ce);
+    };
+    var st = { timer: 0, busy: false, again: false, failed: false };
+    var say = function (t) { msg.className = 'cfg-msg'; msg.textContent = t; };
+    // one call came back: the shown list follows it, and (web) stays so until the PC publishes a read newer than the save
+    var applied = function (c, f) {
+      var now = Date.now(), keep = function () { var o = S.opt.set[l.id] || (S.opt.set[l.id] = {}); o.at = now; return o; };
+      if (c[0] === 'set_autonomy') { l.mode = f.mode; if (!l.why || !l.why.length) l.effective = f.mode; S.opt.mode[l.id] = { mode: f.mode, at: now }; }
+      else if (c[0] === 'set_intake') { l.intake = Object.assign({}, l.intake, { e2e_self: f.e2e, notify_telegram: f.tg }); keep().intake = l.intake; }
+      else if (c[0] === 'set_project_dir') { l.project_dir = f.dir.trim() || null; keep().project_dir = l.project_dir; }
+      else if (c[0] === 'set_list_brief') { l.brief_texts = f.brief; keep().brief_texts = f.brief; }
+      else if (c[0] === 'set_budget') { setCap(l.slug, l.id, f.cap); S.opt.cap[l.slug] = { cap: f.cap, list_id: l.id, at: now }; cap = f.cap; }
+    };
+    var run = function () {
+      clearTimeout(st.timer); st.timer = 0;
+      if (!l.id) return;
+      if (st.busy) { st.again = true; return; }
+      var f = form(), bad = check(f), calls = listChanges(l, f, cap);
+      if (!calls.length) { if (st.failed && !bad) { st.failed = false; say(''); } return; }
+      st.busy = true; say('Saving…'); writeStart();
+      var done = function (err) {
+        st.busy = false; st.failed = !!err; writeEnd(); head();
+        if (!err) say('Saved ' + hhmm(Date.now()));
+        else {
+          var m = (err && err.message) || 'no answer';
+          msg.className = 'cfg-msg bad';
+          msg.textContent = 'Not saved: ' + (/not allowed|household people/.test(m) ? 'only its owner or an editor who is a household person may change these' + (l.owner ? ' (owner: ' + l.owner + ')' : '') : m) + '. Your change is kept here. ';
+          var rt = el('button', 'lk', 'Retry'); rt.type = 'button'; rt.dataset.f = 'retry'; rt.onclick = function () { run(); }; msg.appendChild(rt);
+        }
+        if (st.again) { st.again = false; run(); }
+      };
+      // one call after the other; the first goes out now, not a tick later, so that leaving the page still sends it
+      var i = 0, step = function () {
+        if (i >= calls.length) { done(null); return; }
+        var c = calls[i++], pr; try { pr = boardRpc(c[0], c[1]); } catch (e) { done(e); return; }
+        pr.then(function () { applied(c, f); step(); }, function (e) { done(e || new Error('no answer')); });
+      };
+      step();
+    };
+    g.addEventListener('input', function (e) { if (typed.indexOf(e.target) < 0) return; clearTimeout(st.timer); st.timer = setTimeout(run, LF_WAIT); });
+    g.addEventListener('change', function (e) { if (typed.indexOf(e.target) < 0) run(); });
+    g.addEventListener('focusout', function (e) { if (typed.indexOf(e.target) >= 0) run(); });
+    LF[l.slug] = {
+      node: d, id: l.id || null, flush: run,
+      unsaved: function () { if (st.timer || st.busy || st.again || st.failed) return true; return !!l.id && (check(form()) || listChanges(l, form(), cap).length > 0); },
+      // a new read: fields the person has not changed and is not in follow it, the rest keep what the person typed
+      sync: function (nl) {
+        if (st.busy) return;
+        var o = saved(); l = nl; cap = capOf(l.slug);
+        var n = saved(), act = document.activeElement, put = function (x, k, ov, nv) { if (x !== act && x[k] === ov && ov !== nv) x[k] = nv; };
+        put(sel, 'value', o.mode, n.mode); put(e2e, 'checked', o.e2e, n.e2e); put(tg, 'checked', o.tg, n.tg); put(dir, 'value', o.dir, n.dir); put(capIn, 'value', o.cap, n.cap);
+        LIST_BRIEF.forEach(function (k) { put(tas[k[0]], 'value', o.brief[k[0]], n.brief[k[0]]); });
+        head();
+      }
     };
     return d;
   }
+  // leaving the page: what is typed and not yet sent is sent now, and the browser asks before it goes while a save is open
+  window.addEventListener('beforeunload', function (e) {
+    var open = false;
+    Object.keys(LF).forEach(function (k) { LF[k].flush(); if (LF[k].unsaved()) open = true; });
+    if (open) { e.preventDefault(); e.returnValue = ''; }
+  });
   function renderLists(p) {
-    p.textContent = '';
+    var act = document.activeElement;
+    // the person is in a field of this tab: nothing is rebuilt under them, the forms only take in the new read
+    if (S.data && p.cfgBuilt && act && act !== p && typeof p.contains === 'function' && p.contains(act)) { lists().forEach(function (l) { var f = LF[l.slug]; if (f && f.id === (l.id || null)) f.sync(l); }); return; }
+    p.textContent = ''; p.cfgBuilt = false;
     if (!S.data) { p.appendChild(skel()); return; }
     if (!S.data.board) p.appendChild(banner('The board could not be read' + (S.data.board_error ? ': ' + S.data.board_error : '') + '. Lists show once it can.'));
     hostNote(p);
@@ -280,9 +351,10 @@
     main.appendChild(ov);
     var ls = lists(), sec = el('section', 'cfg-sec'); sec.appendChild(el('h3', null, 'Lists'));
     if (!ls.length) { var e = el('div', 'cfg-empty'); e.appendChild(el('b', null, 'No lists yet.')); e.appendChild(document.createTextNode(' A list shows here after the board is read.')); sec.appendChild(e); }
-    ls.forEach(function (l) { sec.appendChild(listForm(l)); });
+    ls.forEach(function (l) { var f = LF[l.slug]; if (f && f.id === (l.id || null)) { f.sync(l); sec.appendChild(f.node); } else sec.appendChild(listForm(l)); });   // a kept form stays open, with its status and what is typed
+    p.cfgBuilt = true;
     main.appendChild(sec);
-    main.appendChild(el('p', 'cfg-note', 'The same settings as List settings on the board and in the phone app, saved with your own board sign-in' + (web() ? '' : ' (localhost:8788)') + ' through the same calls. AI Brain, Project rules, intake, the brief and budgets only by a household person who owns or edits the list. A list’s cap may not be above the overall cap. To stop a list on one PC, untick it in Workload.'));
+    main.appendChild(el('p', 'cfg-note', 'The same settings as List settings on the board and in the phone app. Changes save on their own, with your own board sign-in' + (web() ? '' : ' (localhost:8788)') + ' through the same calls. AI Brain, Project rules, intake, the brief and budgets only by a household person who owns or edits the list. A list’s cap may not be above the overall cap. To stop a list on one PC, untick it in Workload.'));
     var e0 = el('section', 'cfg-e0'); e0.setAttribute('aria-labelledby', 'cfg-e0h'); var h = el('h3', null, 'Always the person’s, in every mode'); h.id = 'cfg-e0h'; e0.appendChild(h);
     e0.appendChild(el('p', null, 'No mode, precedent, project rule or list brief makes these an agent’s decision.'));
     var u = el('ul'); ((S.data.board && S.data.board.e0) || []).forEach(function (x) { u.appendChild(el('li', null, x)); }); e0.appendChild(u); main.appendChild(e0);
@@ -314,6 +386,10 @@
       var o = S.opt.mode[id]; if (at > o.at + 1000) { delete S.opt.mode[id]; return; }
       ((b && b.lists) || []).forEach(function (l) { if (l.id === id) { l.mode = o.mode; if (!l.why || !l.why.length) l.effective = o.mode; } });
     });
+    Object.keys(S.opt.set).forEach(function (id) {   // intake, project folder and brief saved by a list's form
+      var o = S.opt.set[id]; if (at > o.at + 1000) { delete S.opt.set[id]; return; }
+      ((b && b.lists) || []).forEach(function (l) { if (l.id !== id) return; if (o.intake) l.intake = o.intake; if ('project_dir' in o) l.project_dir = o.project_dir; if (o.brief_texts) l.brief_texts = o.brief_texts; });
+    });
     var keep = S.data; S.data = v;
     Object.keys(S.opt.cap).forEach(function (k) { var o = S.opt.cap[k]; if (at > o.at + 1000) { delete S.opt.cap[k]; return; } setCap(k, o.list_id, o.cap); });
     S.data = keep;
@@ -322,7 +398,7 @@
   function publishedLine() {
     var d = S.data; if (!d || !d.published_at || WEBST()) return null;
     var t = new Date(d.published_at), age = Date.now() - t.getTime(), hh = (age > 864e5 ? t.toISOString().slice(0, 10) + ' ' : '') + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
-    var pend = Object.keys(S.opt.mode).length + Object.keys(S.opt.cap).length;
+    var pend = Object.keys(S.opt.mode).length + Object.keys(S.opt.cap).length + Object.keys(S.opt.set).length;
     if (age > 15 * 60000) return el('p', 'cfg-pub', 'Published ' + hh + ' by ' + (d.device || 'the PC') + ': older than 15 minutes, the PC is not publishing now (run the local page there, or harness-web.js serve). Values may be out of date.');
     return el('p', 'cfg-pub', 'Published ' + hh + ' by ' + (d.device || 'the PC') + '. The PC republishes within about a minute' + (pend ? '; your ' + pend + ' saved change' + (pend > 1 ? 's show' : ' shows') + ' here until then.' : '.'));
   }
@@ -411,5 +487,5 @@
     load();
     return head;
   };
-  window.__cfgTest = { policyTier: policyTier, tierText: tierText, renderRouting: renderRouting, renderLists: renderLists, listChanges: listChanges, setCap: setCap, applyOpt: applyOpt, S: S, use: function (U) { el = U.el; $ = U.$; } };   // test/config.test.js
+  window.__cfgTest = { policyTier: policyTier, tierText: tierText, renderRouting: renderRouting, renderLists: renderLists, listChanges: listChanges, setCap: setCap, applyOpt: applyOpt, S: S, LF: LF, LF_WAIT: LF_WAIT, use: function (U) { el = U.el; $ = U.$; if (U.getJson) getJson = U.getJson; } };   // test/config.test.js
 }());

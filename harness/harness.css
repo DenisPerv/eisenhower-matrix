@@ -1115,6 +1115,9 @@ html.snap #stage,html.snap #stage *{transition:none!important;animation:none!imp
 .cfg-lf-f{display:flex;flex-direction:column;gap:4px;font-size:13.5px;min-width:0}
 .cfg-lf-f.wide{grid-column:1/-1}
 .cfg-lf-f small{color:var(--muted);font-size:12.5px}
+.cfg-lf-f small.cfg-err{color:#ff8a7c}
+.cfg-lf-f small[hidden]{display:none}
+.cfg-msg .lk{color:inherit;font-size:inherit}
 .cfg-lf-f input[type=checkbox]{width:20px;height:20px;align-self:flex-start}
 .cfg-lf-f textarea,.cfg-lf-f input[type=text]{background:var(--ground);border:1px solid var(--line-2);border-radius:4px;padding:6px 8px;color:var(--ink);font:inherit;width:100%;box-sizing:border-box;min-height:36px}
 .cfg-lf-f textarea{resize:vertical}
