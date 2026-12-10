@@ -1899,7 +1899,7 @@ async function createList(v) {
    and the list brief; saved after the list exists through TDData.saveListSettings (household people only) */
 function nlMoreHtml() {
   return `<details class="nlmore" id="nl-more"><summary>Autonomy and list brief (optional)</summary>
-    <label class="field"><span>Autonomy</span><select class="inp" id="nl-au">${C.autonomyChoices(true, false).map(c => `<option value="${c.mode}"${c.mode === 'guided' ? ' selected' : ''}>${C.AUTONOMY_NAME[c.mode]}${c.mode === 'guided' ? ' (default)' : ''}</option>`).join('')}</select></label>
+    <label class="field"><span>Autonomy</span><select class="inp" id="nl-au">${C.autonomyChoices(true, false).map(c => `<option value="${c.mode}"${c.mode === 'ai_brain' ? ' selected' : ''}>${C.AUTONOMY_NAME[c.mode]}${c.mode === 'ai_brain' ? ' (default)' : ''}</option>`).join('')}</select></label>
     <label class="cbline"><input type="checkbox" id="nl-e2e"> Agent runs end-to-end tests</label><label class="cbline"><input type="checkbox" id="nl-tg"> Notify on Telegram</label>
     <label class="field"><span>Decisions</span><textarea class="inp" id="nl-b-decisions" rows="3" maxlength="${C.BRIEF_MAX}" aria-describedby="nl-b-decisions-h"></textarea></label><p class="hint" id="nl-b-decisions-h">One per line; each is saved with today’s date and your name.</p>
     ${C.BRIEF_FIELDS.map(x => `<label class="field"><span>${x.label}</span><textarea class="inp" id="nl-b-${x.key}" rows="3" maxlength="${C.BRIEF_MAX}" aria-describedby="nl-b-${x.key}-h"></textarea></label><p class="hint" id="nl-b-${x.key}-h">${esc(x.help)}</p>`).join('')}</details>`;
@@ -1907,7 +1907,7 @@ function nlMoreHtml() {
 function nlMoreRead() {
   if (!$('#nl-au')) return null;
   const ch = {}, mode = $('#nl-au').value, e2e = $('#nl-e2e').checked, tg = $('#nl-tg').checked;
-  if (mode !== 'guided') Object.assign(ch, { mode, expected: 'guided' });
+  if (mode !== 'ai_brain') Object.assign(ch, { mode, expected: 'ai_brain' }); // a new list starts on AI Brain (db/044)
   if (e2e || tg) ch.intake = { e2e, tg, stage: null };
   const b = { decisions: C.briefLines($('#nl-b-decisions').value).map(x => C.briefLine(x, ymd(new Date()), me().display_name)).filter(Boolean).join('\n') };
   C.BRIEF_FIELDS.forEach(x => { b[x.key] = $('#nl-b-' + x.key).value.trim(); });

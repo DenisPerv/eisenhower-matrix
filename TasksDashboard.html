@@ -6873,7 +6873,7 @@ function openNewList() {
 // of work). Household people only (the RPCs refuse anyone else); saved after the list exists, each through its RPC
 function newListMoreHtml() {
   return '<details class="nl-more" id="nl-more"><summary>Autonomy and list brief (optional)</summary>' +
-    '<label>Autonomy<select id="nl-au">' + C.autonomyChoices(true, false).map(c => '<option value="' + c.mode + '"' + (c.mode === 'guided' ? ' selected' : '') + '>' + C.AUTONOMY_NAME[c.mode] + (c.mode === 'guided' ? ' (default)' : '') + '</option>').join('') + '</select></label>' +
+    '<label>Autonomy<select id="nl-au">' + C.autonomyChoices(true, false).map(c => '<option value="' + c.mode + '"' + (c.mode === 'ai_brain' ? ' selected' : '') + '>' + C.AUTONOMY_NAME[c.mode] + (c.mode === 'ai_brain' ? ' (default)' : '') + '</option>').join('') + '</select></label>' +
     '<label class="cb"><input type="checkbox" id="nl-e2e"> Agent runs end-to-end tests</label><label class="cb"><input type="checkbox" id="nl-tg"> Notify on Telegram</label>' +
     '<label>Decisions<textarea id="nl-b-decisions" maxlength="' + C.BRIEF_MAX + '" aria-describedby="nl-b-decisions-h"></textarea></label><p class="s-hint" id="nl-b-decisions-h">One per line; each is saved with today\'s date and your name.</p>' +
     C.BRIEF_FIELDS.map(x => '<label>' + x.label + '<textarea id="nl-b-' + x.key + '" maxlength="' + C.BRIEF_MAX + '" aria-describedby="nl-b-' + x.key + '-h"></textarea></label><p class="s-hint" id="nl-b-' + x.key + '-h">' + esc(x.help) + '</p>').join('') + '</details>';
@@ -6881,8 +6881,10 @@ function newListMoreHtml() {
 async function newListMoreSave(dlg, id) {
   const q = s => dlg.querySelector(s), bad = [], day = C.localStamp(new Date().toISOString()).slice(0, 10);
   const mode = q('#nl-au').value, e2e = q('#nl-e2e').checked, tg = q('#nl-tg').checked;
-  if (mode !== 'guided') {
-    const a = await rest('POST', 'rpc/set_autonomy', { p_kind: 'list', p_id: id, p_mode: mode, p_expected: 'guided' });
+  // a new list starts on AI Brain (db/044 moved the column default from Mixed); the expected mode is what the new row holds
+  const was = (LIST[id] && LIST[id].autonomy) || 'ai_brain';
+  if (mode !== was) {
+    const a = await rest('POST', 'rpc/set_autonomy', { p_kind: 'list', p_id: id, p_mode: mode, p_expected: was });
     if (a.ok) LIST[id] = Object.assign({}, LIST[id], { autonomy: mode }); else bad.push('Autonomy (' + a.err.message + ').');
   }
   if (e2e || tg) {
