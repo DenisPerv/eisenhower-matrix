@@ -5948,11 +5948,13 @@ function openTask(id, quad, opts) {
     b.disabled = !complete(); if (h) h.textContent = C.decisionHint(qs.length, complete());
   };
   // an answer: the text under ## Your answer, then Save with it (and, on a card with two answers, the answer as the buttons gave it)
+  let sending = false; // true while Send answer / Accept / Decline drives the Save click; a plain Save then runs the same path when every question has an answer
   const sendDec = value => {
     if (!fs) return;
     decAnswer = !dqOn ? null : value === 0 ? C.decisionAnswerText(qs, [], { reason: DS.reason }) : C.decisionAnswerText(qs, qs.map((x, i) => answerOf(i)));
     if (dec) { decide = value; after = nav.next ? 'next' : null; }
-    fs.click();
+    sending = true;
+    try { fs.click(); } finally { sending = false; }
     if (saveBad) { decide = null; after = null; decAnswer = null; }
   };
   if (fdx) {
@@ -5982,6 +5984,15 @@ function openTask(id, quad, opts) {
   }
   if (fs) fs.onclick = e => {
     saveBad = false;
+    // Save on a Delegate card with questions does what Send answer does once every question has an answer (Send and Save are one operation);
+    // with a missing answer nothing partial is written, the other edits are saved and the hint says what is missing
+    if (!sending && dqOn && canAnswer && !answered && !DS.declining) {
+      if (complete()) { decAnswer = C.decisionAnswerText(qs, qs.map((x, i) => answerOf(i))); if (dec) { decide = 1; after = nav.next ? 'next' : null; } }
+      else if (qs.some((x, i) => !!answerOf(i))) {
+        const h = fdx && fdx.querySelector('#dq-hint'); if (h) h.textContent = qs.length > 1 ? 'Not sent: answer every question, then press Send answer.' : 'Not sent: pick an answer, then press Send answer.';
+        if (!dirty()) { e.preventDefault(); saveBad = true; return; }
+      }
+    }
     const title = htmlToMd(dlg.querySelector('#ft')).replace(/\n+/g, ' ').trim(), notes = notesNow(), list = dlg.querySelector('#fl').value;
     let bad = false;
     if (!plain(title).trim()) { dlg.querySelector('#fe').textContent = 'Title can\'t be empty'; bad = true; }

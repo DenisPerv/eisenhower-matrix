@@ -1693,7 +1693,9 @@ function fmtRaw(ed, f) {
   const from = v.lastIndexOf('\n', a - 1) + 1;
   ed.setRangeText(v.slice(from, b).split('\n').map(l => '- ' + l).join('\n'), from, b, 'end');
 }
-function snapTask() { return JSON.stringify([$('#t-title').value, notesNow(), $('#t-list').value, dateInputs(), TS.tags.slice().sort(), linkSig(), TS.mk, TS.q]); }
+/* a picked Delegate answer counts as a change, so Save enables (web: the same Save runs the Send answer path) */
+const dqPicks = () => { const Q = TS && TS.dq; return Q && !Q.answered && Q.can && !Q.declining ? Q.qs.map((x, i) => dqAnswer(Q, i)) : null; };
+function snapTask() { return JSON.stringify([$('#t-title').value, notesNow(), $('#t-list').value, dateInputs(), TS.tags.slice().sort(), linkSig(), TS.mk, TS.q, dqPicks()]); }
 const dirty = () => !!TS && !TS.ro && snapTask() !== TS.snap;
 function validTask() {
   let ok = true; const ti = $('#t-title'), e = $('#t-title-err'), len = ti.value.trim().length;
@@ -1795,7 +1797,21 @@ async function doneFromSheet() {
   if (st.completed) said(st.completed); else toast('Saved.');
 }
 /* Save keeps the sheet open on this task (Max, 2026-11-14), filled again from what was saved */
-$('#task-form').addEventListener('submit', async e => { e.preventDefault(); if (!TS || TS.ro) return; const id = TS.id; if (await saveTask()) { openTask(id, true); renderAll(); toast('Saved.'); } });
+$('#task-form').addEventListener('submit', async e => {
+  e.preventDefault(); if (!TS || TS.ro) return;
+  /* Save on a Delegate card with questions = Send answer once every question has an answer (web: fs.onclick); with a missing answer nothing
+     partial is written, the other edits are saved and the hint says what is missing */
+  const Q = TS.dq;
+  if (Q && !Q.answered && Q.can && !Q.declining) {
+    const picks = Q.qs.map((x, i) => dqAnswer(Q, i));
+    if (dqComplete(Q)) { await sendDq(1); return; }
+    if (picks.some(Boolean)) {
+      const hn = $('#t-dq-hint'); if (hn) hn.textContent = Q.qs.length > 1 ? 'Not sent: answer every question, then press Send answer.' : 'Not sent: pick an answer, then press Send answer.';
+      const s = TS.snap; TS.snap = null; const other = (JSON.parse(snapTask()).slice(0, 8).join('|') !== JSON.parse(s || '[]').slice(0, 8).join('|')); TS.snap = s;
+      if (!other) return;
+    }
+  }
+  const id = TS.id; if (await saveTask()) { openTask(id, true); renderAll(); toast('Saved.'); } });
 /* unsaved changes: a bar, not a modal; "... and go" on a switch, "... and close" on X, swipe down, backdrop or Esc */
 let askRes = null;
 function hideAsk() { $('#task-ask').hidden = true; $('#task-foot').hidden = false; askRes = null; }

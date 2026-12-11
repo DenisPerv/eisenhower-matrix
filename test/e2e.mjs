@@ -2038,6 +2038,27 @@ async function gHarness() {
           !!a2 && !!sec2 && sec2.text === '1. A) 2\n2. e2e phone answer' && a2.body_md.startsWith(CARDTXT.slice(0, CARDTXT.indexOf('## Your answer'))), a2 ? JSON.stringify({ text: sec2 && sec2.text }) : 'not answered');
       }
     } finally { await P2.close().catch(() => {}); }
+    // Save is Send answer (HomeOS #155): a Delegate card with every question answered, footer Save -> the same stored answer; a missing answer
+    // writes nothing partial and shows the hint
+    const dcS = await mkItem('delegate card save', { body_md: CARDTXT, quadrant: 'C', sort_key: 9100005, details: { decision: { v: 1, kind: 'delegate', label_1: 'Accept', label_0: 'Decline', answer: null }, e2e: RUN } });
+    const dcP = await mkItem('delegate card partial', { body_md: CARDTXT, quadrant: 'C', sort_key: 9100006, details: { decision: { v: 1, kind: 'delegate', label_1: 'Accept', label_0: 'Decline', answer: null }, e2e: RUN } });
+    await T.reload(); await T.ready();
+    if (await openCard(T, dcS.id, W + ' #fdx .dq')) {
+      await T.ev(`(()=>{const f=document.querySelector('${W} #fdx');f.querySelector('input[name="dq-0"]').click();f.querySelector('input[name="dq-1"][value="own"]').click();const o=f.querySelector('#dqo-1');o.value='e2e save answer';o.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+      await T.click(W + ' #fs');
+      const s1 = await until(async () => { const x = await item(dcS.id); return x && x.details.decision.answer === 1 ? x : null; });
+      const sec = s1 ? core.answerSection(s1.body_md) : null;
+      check(G, 'Save = Send answer: every question answered, footer Save stores answer 1 and the answers under ## Your answer', !!s1 && !!sec && sec.text === '1. A) 2\n2. e2e save answer', s1 ? JSON.stringify({ text: sec && sec.text }) : 'Save wrote nothing');
+      await closeDialogs(T);
+    }
+    if (await openCard(T, dcP.id, W + ' #fdx .dq')) {
+      await T.ev(`(()=>{document.querySelector('${W} #fdx input[name="dq-0"]').click();return true})()`);
+      await T.click(W + ' #fs'); await sleep(1200);
+      const hint = await T.ev(`(document.querySelector('${W} #dq-hint')||{}).textContent||''`);
+      const p1 = await item(dcP.id);
+      check(G, 'Save with a missing answer: no partial answer written, the hint says what is missing', !!p1 && p1.details.decision.answer === null && !core.answerSection(p1.body_md) && /answer every question/i.test(hint), JSON.stringify({ hint, answer: p1 && p1.details.decision.answer }));
+      await closeDialogs(T);
+    }
   } finally {
     const cur = (await MK.rest('GET', 'lists?select=autonomy&id=eq.' + ST.id)).json[0];
     if (cur && cur.autonomy !== list0.autonomy) await MK.rest('POST', 'rpc/set_autonomy', { p_kind: 'list', p_id: ST.id, p_mode: list0.autonomy, p_expected: cur.autonomy });
