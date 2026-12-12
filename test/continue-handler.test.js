@@ -96,7 +96,7 @@ test('the app builds a link the handler accepts, with the # encoded', async () =
 });
 
 const folder = path.join(__dirname, '..', 'tools', 'continue');
-const ps = (file, ...a) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(folder, file), ...a], { encoding: 'utf8', timeout: 60000 });
+const ps = (file, ...a) => spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', path.join(folder, file), ...a], { encoding: 'utf8', windowsHide: true, timeout: 60000 });
 
 test('handler: hostile links run nothing', { skip: process.platform !== 'win32' }, () => {
   const hostile = ['', 'homeos-claude://continue', `homeos-claude://continue?sid=${A}`, `homeos-claude://continue?sid=${A}&ref=a#3`,

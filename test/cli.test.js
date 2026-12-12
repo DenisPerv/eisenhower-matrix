@@ -10,7 +10,7 @@ let T, L;
 test.before(async () => { T = await import('../cli/tasks.mjs'); L = await import('../cli/lib.mjs'); });
 const CLI = path.join(__dirname, '..', 'cli', 'tasks.mjs');
 const cleanEnv = () => Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('TASKSDB_')));
-const runCli = (args, env) => spawnSync(process.execPath, [CLI, ...args], { env: env || cleanEnv(), encoding: 'utf8' });
+const runCli = (args, env) => spawnSync(process.execPath, [CLI, ...args], { env: env || cleanEnv(), encoding: 'utf8', windowsHide: true });
 
 test('parseArgs: values, flags, inline values', () => {
   const a = T.parseArgs(['add-task', '--title', 'Buy milk', '--json', '--q=A', '--tags', 'a, b']);

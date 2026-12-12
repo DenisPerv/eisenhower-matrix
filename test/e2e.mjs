@@ -55,7 +55,7 @@ async function launch() {
   if (!exe) throw new Error('no Chrome, Edge or Playwright chromium found');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'td-e2e-profile-'));
   const proc = spawn(exe, ['--headless=new', '--user-data-dir=' + dir, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
-    '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore' });
+    '--disable-extensions', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', 'about:blank'], { stdio: 'ignore', windowsHide: true });
   const portFile = path.join(dir, 'DevToolsActivePort');
   for (let i = 0; i < 100 && !fs.existsSync(portFile); i++) await sleep(100);
   const [port, wsPath] = fs.readFileSync(portFile, 'utf8').trim().split('\n');
@@ -209,7 +209,7 @@ fs.mkdirSync(OUT, { recursive: true });
 if (!ORIGIN) fs.writeFileSync(path.join(OUT, 'seed.html'), '<!doctype html><title>seed</title>');
 const core = loadCore(PAGE);
 const SUPA = env.TASKSDB_URL ? new URL(env.TASKSDB_URL).host : null;
-const cli = (...a) => spawnSync(process.execPath, [path.join(HERE, '..', 'cli', 'tasks.mjs'), ...a, '--env', args.env, '--run-id', RUN], { encoding: 'utf8' });
+const cli = (...a) => spawnSync(process.execPath, [path.join(HERE, '..', 'cli', 'tasks.mjs'), ...a, '--env', args.env, '--run-id', RUN], { encoding: 'utf8', windowsHide: true });
 
 let B, MK, AN, ST, prefsSnap = {}, testLists = [], testTagLists = [];
 // tags round: Maksym's own live tag lists' sort before the run (a list move writes tag_lists.sort; put back in cleanup), and the
