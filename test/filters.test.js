@@ -97,16 +97,27 @@ test('prefs: filters and filterBar default, reject wrong types and keep unknown 
   const bad = C.prefsFromRow({ filters: { mine: 'yes', due: 'soon', from: '5 Nov', to: 7, tags: 'x', cats: [1], low: 1 }, filterBar: 'due' });
   assert.deepEqual(bad.filters, C.FILTERS_DEFAULTS);
   assert.equal(bad.filterBar, null);
-  const good = C.prefsFromRow({ filters: { mine: true, due: 'range', from: '2026-11-01', to: '2026-11-02', tags: ['t1', 't1', 'unknown'], cats: ['task'], low: true }, filterBar: ['low', 'tl:unknown', 'due', 'due', 'nonsense'] }, { listIds: [], tagListIds: [] });
-  assert.deepEqual(good.filters, { mine: true, due: 'range', from: '2026-11-01', to: '2026-11-02', tags: ['t1', 'unknown'], cats: ['task'], low: true });
-  assert.deepEqual(good.filterBar, ['low', 'tl:unknown', 'due'], 'shape only: the page drops stale ids, a phone write must not');
+  const good = C.prefsFromRow({ filters: { mine: true, due: 'range', from: '2026-11-01', to: '2026-11-02', tags: ['t1', 't1', 'unknown'], cats: ['task'], lists: ['l1', 'l1', 'gone'], low: true }, filterBar: ['low', 'tl:unknown', 'due', 'due', 'lists', 'nonsense'] }, { listIds: [], tagListIds: [] });
+  assert.deepEqual(good.filters, { mine: true, due: 'range', from: '2026-11-01', to: '2026-11-02', tags: ['t1', 'unknown'], cats: ['task'], lists: ['l1', 'gone'], low: true });
+  assert.deepEqual(good.filterBar, ['low', 'tl:unknown', 'due', 'lists'], 'shape only: the page drops stale ids, a phone write must not');
   assert.deepEqual(C.readFilterBar([]), [], 'an empty bar is a choice: Mine alone');
   const row = C.rowFromPrefs('me', good);
   assert.deepEqual(C.prefsFromRow(row.prefs).filters, good.filters, 'a round trip keeps them');
 });
 
 test('defaultFilterBar: Due, then the starred tag lists', () => {
-  assert.deepEqual(C.defaultFilterBar(['a', 'b']), ['due', 'tl:a', 'tl:b']);
-  assert.deepEqual(C.defaultFilterBar([]), ['due']);
-  assert.deepEqual(C.defaultFilterBar(null), ['due']);
+  assert.deepEqual(C.defaultFilterBar(['a', 'b']), ['due', 'tl:a', 'tl:b', 'lists']);
+  assert.deepEqual(C.defaultFilterBar([]), ['due', 'lists']);
+  assert.deepEqual(C.defaultFilterBar(null), ['due', 'lists']);
+});
+
+test('Lists filter: listFilterHit, nothing ticked = no filter, one-list view ignores it', () => {
+  assert.equal(C.listFilterHit('inbox', [], 'all'), true, 'empty set');
+  assert.equal(C.listFilterHit('inbox', null, 'all'), true);
+  assert.equal(C.listFilterHit('inbox', ['inbox', 'generic'], 'all'), true, 'hit');
+  assert.equal(C.listFilterHit('other', ['inbox', 'generic'], 'all'), false, 'miss');
+  assert.equal(C.listFilterHit('other', ['inbox', 'generic'], 'inbox'), true, 'a one-list view ignores it');
+  assert.equal(C.readFilters({ lists: 'x' }).lists.length, 0, 'wrong type dropped');
+  assert.deepEqual(C.readFilters({ lists: ['a', 'a', 'b'] }).lists, ['a', 'b'], 'deduped');
+  assert.ok(C.readFilterBar(['due', 'lists']).includes('lists'));
 });

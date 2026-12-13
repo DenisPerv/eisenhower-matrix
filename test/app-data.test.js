@@ -513,7 +513,7 @@ test('saveProfile: PATCH profiles with display_name and timezone, names follow; 
 });
 
 test('filter row: a phone write keeps the board\'s filters and filterBar, ids the phone does not know included', async () => {
-  const filters = { mine: true, due: 'range', from: '2026-11-01', to: '2026-11-09', tags: ['tag-the-phone-does-not-know'], cats: ['task'], low: false };
+  const filters = { mine: true, due: 'range', from: '2026-11-01', to: '2026-11-09', tags: ['tag-the-phone-does-not-know'], cats: ['task'], lists: ['list-the-phone-does-not-know'], low: false };
   const filterBar = ['due', 'tl:list-the-phone-does-not-know', 'low'], saved = [];
   const f = fakeSupabase([
     ['GET', /^\/rest\/v1\/preferences/, () => [200, [{ prefs: { version: 2, filters, filterBar, tagListOrderV: 2 } }]]],

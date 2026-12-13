@@ -601,8 +601,8 @@
   // 'tl:<tag list id>'); null follows the starred tag lists (defaultFilterBar). Both are checked for type and shape only: the phone
   // writes this row without the board's tag ids, so the page drops stale ids when it applies them
   const DUE_KINDS = ['any', 'overdue', 'today', 'week', 'none', 'range'];
-  const FILTERS_DEFAULTS = { mine: false, due: 'any', from: '', to: '', tags: [], cats: [], low: false };
-  const FILTER_BAR_KEY = /^(due|cat|low|tl:.+)$/;
+  const FILTERS_DEFAULTS = { mine: false, due: 'any', from: '', to: '', tags: [], cats: [], lists: [], low: false };
+  const FILTER_BAR_KEY = /^(due|cat|lists|low|tl:.+)$/;
   const DAY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
   function readFilters(raw) {
     const f = clone(FILTERS_DEFAULTS);
@@ -614,10 +614,13 @@
     if (typeof raw.to === 'string' && DAY_TEXT.test(raw.to)) f.to = raw.to;
     if (strs(raw.tags)) f.tags = [...new Set(raw.tags)];
     if (strs(raw.cats)) f.cats = [...new Set(raw.cats)];
+    if (strs(raw.lists)) f.lists = [...new Set(raw.lists)];
     return f;
   }
   const readFilterBar = raw => strs(raw) ? [...new Set(raw.filter(k => FILTER_BAR_KEY.test(k)))] : null;
-  const defaultFilterBar = favs => ['due'].concat((favs || []).map(id => 'tl:' + id));
+  const defaultFilterBar = favs => ['due'].concat((favs || []).map(id => 'tl:' + id), ['lists']);
+  // the Lists filter (2026-12-13): keys = list ids ticked; nothing ticked = no filter; it applies only while the board shows All lists (view 'all')
+  const listFilterHit = (list, keys, view) => view !== 'all' || !keys || !keys.length || keys.includes(list);
   const PREFS_DEFAULTS = { version: 2, theme: 'auto', view: 'matrix', list: 'all', listOrder: [], tagOrder: [], axes: { fx: 0.5, fy: 0.5 }, menuCollapsed: [], cards: { mode: 'collapsed', flipped: [] }, settings: SETTINGS_DEFAULTS,
     cardLayout: CARD_LAYOUT_DEFAULTS, welcomeSeen: false, welcomeVersion: 0, tagListOrder: [], tagListOrderV: 0, tagListFavs: [], taskSwitcher: 'standard', filters: FILTERS_DEFAULTS, filterBar: null, listBar: null, searchRow: 'expanded' };
   // the welcome shows while welcomeVersion < WELCOME_VERSION (2: two panels; 3: one card with the Urgency and Card layout forms, 2026-10-29); closing it sets
@@ -2026,7 +2029,7 @@
     ASSIGNEE_DEFAULT, isHomeosList, homeosAssigneeTag, assigneeOnListChange,
     createdList, listNameClash, freeListName, localStamp, backupLine, deleteLosers, isSystemList, LIST_PANEL_MAX, LIST_BAR_DEFAULT, readListBar, listBarOf, listPanels, listBarZone, listBarMove, listBarStep, listBarCount, listBarSetTwo, listBarOrder, VIEWS, dueSoon, mergeTagDefs, tagDefsFilter,
     CARD_LAYOUT_DEFAULTS, CARD_FIELDS, readCardLayout, LAYOUT_ZONES, LAYOUT_BLOCKS, LAYOUT_FIXED, LAYOUT_DEFAULTS, readZones, layoutZones, layoutStore, layoutMove, TASK_BLOCKS, TASK_NEVER_HIDDEN, TASK_CREATE_SKIP, TASK_LAYOUT_V, TASK_SECTIONS_MAX, TASK_SECTION_NAME_MAX, TASK_COLS, TASK_LAYOUT_DEFAULTS, readTaskLayout, taskSectionName, taskTagListOrder, taskLayoutExpand, taskLayoutView, taskLayoutStore, taskLayoutMove, taskLayoutHide, taskLayoutAddSection, taskLayoutRename, taskLayoutSetCols, taskLayoutSetWidth, TASK_WIDTHS, taskLayoutMoveSection, taskLayoutRemoveSection, cardExpanded, descClip, cardFacts, cardTagIds, showSource, cardLayoutTagLists,
-    TAG_LIST_RIGHTS, tagListRights, moveTargets, tagGroups, tagFilterHit, dueMatch, DUE_KINDS, FILTERS_DEFAULTS, readFilters, readFilterBar, defaultFilterBar, mineSuggestions, noticeText, canShare, menuMove,
+    TAG_LIST_RIGHTS, tagListRights, moveTargets, tagGroups, tagFilterHit, dueMatch, DUE_KINDS, FILTERS_DEFAULTS, listFilterHit, readFilters, readFilterBar, defaultFilterBar, mineSuggestions, noticeText, canShare, menuMove,
     tagListReorder, sortWrites, tagGroupOpen, tagSearch, TAG_LIST_ORDER_V, tagListOwnSorts, tagListPrefsMigrate,
     weekStart, isoWeek, weekFromKey, weekLabel, weekRange, WEEKS_MAX, weekSelect, reviewPeriod, reviewEntries, reviewGroups, reviewFileName,
     cancelTimes, isTestList, chipSelect, kpiTicks,

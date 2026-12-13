@@ -2263,8 +2263,8 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   // 'tl:<tag list id>'); null follows the starred tag lists (defaultFilterBar). Both are checked for type and shape only: the phone
   // writes this row without the board's tag ids, so the page drops stale ids when it applies them
   const DUE_KINDS = ['any', 'overdue', 'today', 'week', 'none', 'range'];
-  const FILTERS_DEFAULTS = { mine: false, due: 'any', from: '', to: '', tags: [], cats: [], low: false };
-  const FILTER_BAR_KEY = /^(due|cat|low|tl:.+)$/;
+  const FILTERS_DEFAULTS = { mine: false, due: 'any', from: '', to: '', tags: [], cats: [], lists: [], low: false };
+  const FILTER_BAR_KEY = /^(due|cat|lists|low|tl:.+)$/;
   const DAY_TEXT = /^\d{4}-\d{2}-\d{2}$/;
   function readFilters(raw) {
     const f = clone(FILTERS_DEFAULTS);
@@ -2276,10 +2276,13 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     if (typeof raw.to === 'string' && DAY_TEXT.test(raw.to)) f.to = raw.to;
     if (strs(raw.tags)) f.tags = [...new Set(raw.tags)];
     if (strs(raw.cats)) f.cats = [...new Set(raw.cats)];
+    if (strs(raw.lists)) f.lists = [...new Set(raw.lists)];
     return f;
   }
   const readFilterBar = raw => strs(raw) ? [...new Set(raw.filter(k => FILTER_BAR_KEY.test(k)))] : null;
-  const defaultFilterBar = favs => ['due'].concat((favs || []).map(id => 'tl:' + id));
+  const defaultFilterBar = favs => ['due'].concat((favs || []).map(id => 'tl:' + id), ['lists']);
+  // the Lists filter (2026-12-13): keys = list ids ticked; nothing ticked = no filter; it applies only while the board shows All lists (view 'all')
+  const listFilterHit = (list, keys, view) => view !== 'all' || !keys || !keys.length || keys.includes(list);
   const PREFS_DEFAULTS = { version: 2, theme: 'auto', view: 'matrix', list: 'all', listOrder: [], tagOrder: [], axes: { fx: 0.5, fy: 0.5 }, menuCollapsed: [], cards: { mode: 'collapsed', flipped: [] }, settings: SETTINGS_DEFAULTS,
     cardLayout: CARD_LAYOUT_DEFAULTS, welcomeSeen: false, welcomeVersion: 0, tagListOrder: [], tagListOrderV: 0, tagListFavs: [], taskSwitcher: 'standard', filters: FILTERS_DEFAULTS, filterBar: null, listBar: null, searchRow: 'expanded' };
   // the welcome shows while welcomeVersion < WELCOME_VERSION (2: two panels; 3: one card with the Urgency and Card layout forms, 2026-10-29); closing it sets
@@ -3688,7 +3691,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     ASSIGNEE_DEFAULT, isHomeosList, homeosAssigneeTag, assigneeOnListChange,
     createdList, listNameClash, freeListName, localStamp, backupLine, deleteLosers, isSystemList, LIST_PANEL_MAX, LIST_BAR_DEFAULT, readListBar, listBarOf, listPanels, listBarZone, listBarMove, listBarStep, listBarCount, listBarSetTwo, listBarOrder, VIEWS, dueSoon, mergeTagDefs, tagDefsFilter,
     CARD_LAYOUT_DEFAULTS, CARD_FIELDS, readCardLayout, LAYOUT_ZONES, LAYOUT_BLOCKS, LAYOUT_FIXED, LAYOUT_DEFAULTS, readZones, layoutZones, layoutStore, layoutMove, TASK_BLOCKS, TASK_NEVER_HIDDEN, TASK_CREATE_SKIP, TASK_LAYOUT_V, TASK_SECTIONS_MAX, TASK_SECTION_NAME_MAX, TASK_COLS, TASK_LAYOUT_DEFAULTS, readTaskLayout, taskSectionName, taskTagListOrder, taskLayoutExpand, taskLayoutView, taskLayoutStore, taskLayoutMove, taskLayoutHide, taskLayoutAddSection, taskLayoutRename, taskLayoutSetCols, taskLayoutSetWidth, TASK_WIDTHS, taskLayoutMoveSection, taskLayoutRemoveSection, cardExpanded, descClip, cardFacts, cardTagIds, showSource, cardLayoutTagLists,
-    TAG_LIST_RIGHTS, tagListRights, moveTargets, tagGroups, tagFilterHit, dueMatch, DUE_KINDS, FILTERS_DEFAULTS, readFilters, readFilterBar, defaultFilterBar, mineSuggestions, noticeText, canShare, menuMove,
+    TAG_LIST_RIGHTS, tagListRights, moveTargets, tagGroups, tagFilterHit, dueMatch, DUE_KINDS, FILTERS_DEFAULTS, listFilterHit, readFilters, readFilterBar, defaultFilterBar, mineSuggestions, noticeText, canShare, menuMove,
     tagListReorder, sortWrites, tagGroupOpen, tagSearch, TAG_LIST_ORDER_V, tagListOwnSorts, tagListPrefsMigrate,
     weekStart, isoWeek, weekFromKey, weekLabel, weekRange, WEEKS_MAX, weekSelect, reviewPeriod, reviewEntries, reviewGroups, reviewFileName,
     cancelTimes, isTestList, chipSelect, kpiTicks,
@@ -3759,7 +3762,7 @@ const label = l => LIST[l] ? LIST[l].name : '?';
 const initial = l => (label(l)[0] || '?').toUpperCase();
 const all = () => tasks.filter(t => !t.deleted && LIST[t.list]);
 const find = id => tasks.find(t => t.id === id);
-const st = { list: 'all', q: '', due: 'any', tags: new Set(), cats: new Set(), lowc: false, mine: false, dueFrom: '', dueTo: '', bar: null, popQ: '', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 1 : 0, collapsed: new Set(), sel: -1, pop: null, keep: new Set(), expanded: null, open: new Set(), cardMode: 'collapsed', flip: new Set(), more: new Set(), view: 'matrix', arSort: 'completed', tlStart: null, tlWeeks: 2, tlCollapsed: new Set(), tlDayW: 0 };
+const st = { list: 'all', q: '', due: 'any', tags: new Set(), cats: new Set(), lists: new Set(), lowc: false, mine: false, dueFrom: '', dueTo: '', bar: null, popQ: '', theme: matchMedia('(prefers-color-scheme: dark)').matches ? 1 : 0, collapsed: new Set(), sel: -1, pop: null, keep: new Set(), expanded: null, open: new Set(), cardMode: 'collapsed', flip: new Set(), more: new Set(), view: 'matrix', arSort: 'completed', tlStart: null, tlWeeks: 2, tlCollapsed: new Set(), tlDayW: 0 };
 const THEMES = ['light', 'dark'];
 let toastTimer = null, lastUndo = null, dragId = null;
 const overdue = t => t.deadline && t.deadline < TODAY;
@@ -3814,6 +3817,7 @@ const passFilters = t => {
   if (st.mine && !C.isMine(t, me, TAG_NAME)) return false;
   if (st.tags.size) { const of = {}; st.tags.forEach(id => { of[id] = TAG[id] && TAG[id].tag_list_id; }); if (!C.tagFilterHit(shownTags(t), st.tags, of)) return false; }
   if (st.cats.size && !st.cats.has(t.category)) return false;
+  if (!C.listFilterHit(t.list, [...st.lists], st.list)) return false;
   if (st.lowc && !lowConf(t)) return false;
   return C.dueMatch(t, { due: st.due, from: st.dueFrom, to: st.dueTo }, TODAY.getTime());
 };
@@ -3827,6 +3831,7 @@ function pruneFilters() {
   [...st.tags].forEach(id => { if (LABEL[id] === undefined || !TAG[id] || !b.includes('tl:' + TAG[id].tag_list_id)) st.tags.delete(id); });
   if (!b.includes('due')) { st.due = 'any'; st.dueFrom = ''; st.dueTo = ''; }
   if (!b.includes('cat')) st.cats.clear();
+  if (!b.includes('lists')) st.lists.clear(); else [...st.lists].forEach(id => { if (!LIST[id]) st.lists.delete(id); });
   if (!b.includes('low')) st.lowc = false;
   if (st.mine && !mineIds().length) st.mine = false;
 }
@@ -4496,7 +4501,7 @@ const collectPrefs = () => ({
   axes: window.tdAxes && window.tdAxes.get ? window.tdAxes.get() : { fx: 0.5, fy: 0.5 },
   menuCollapsed: QS.filter(q => st.collapsed.has(q)), cards: { mode: st.cardMode, flipped: [...st.flip] }, settings: Object.assign({}, settings),
   cardLayout: JSON.parse(JSON.stringify(cardLayout)), welcomeSeen, welcomeVersion, tagListOrder: tagListOrder.slice(), tagListOrderV, tagListFavs: tagListFavs.slice(), taskSwitcher,
-  filters: { mine: st.mine, due: st.due, from: st.dueFrom, to: st.dueTo, tags: [...st.tags], cats: [...st.cats], low: st.lowc }, filterBar: st.bar ? st.bar.slice() : null,
+  filters: { mine: st.mine, due: st.due, from: st.dueFrom, to: st.dueTo, tags: [...st.tags], cats: [...st.cats], lists: [...st.lists], low: st.lowc }, filterBar: st.bar ? st.bar.slice() : null,
   listBar: LB ? JSON.parse(JSON.stringify(LB)) : null, searchRow,
 });
 const prefsText = () => JSON.stringify(collectPrefs());
@@ -4517,7 +4522,7 @@ function applyPrefs(p) {
   st.flip = new Set(p.cards.flipped);
   settings = C.readSettings(p.settings);
   cardLayout = p.cardLayout; welcomeSeen = p.welcomeSeen; welcomeVersion = p.welcomeVersion; taskSwitcher = p.taskSwitcher;
-  Object.assign(st, { mine: p.filters.mine, due: p.filters.due, dueFrom: p.filters.from, dueTo: p.filters.to, lowc: p.filters.low, tags: new Set(p.filters.tags), cats: new Set(p.filters.cats), bar: p.filterBar });
+  Object.assign(st, { mine: p.filters.mine, due: p.filters.due, dueFrom: p.filters.from, dueTo: p.filters.to, lowc: p.filters.low, tags: new Set(p.filters.tags), cats: new Set(p.filters.cats), lists: new Set(p.filters.lists), bar: p.filterBar });
   if (window.tdAxes && window.tdAxes.set) window.tdAxes.set(p.axes.fx, p.axes.fy);
 }
 function savePrefsSoon() {
@@ -4868,10 +4873,11 @@ function render() {
   };
   const panelsNow = panelsHtml();
   const allCats = [...new Set(open.filter(inList).map(t => t.category))].sort();
-  const anyFilter = st.q || st.due !== 'any' || st.tags.size || st.cats.size || st.lowc || st.mine;
+  const anyFilter = st.q || st.due !== 'any' || st.tags.size || st.cats.size || (st.list === 'all' && st.lists.size) || st.lowc || st.mine;
   const dueLabel = st.due === 'range' && (st.dueFrom || st.dueTo) ? (st.dueFrom.slice(5) || '…') + ' to ' + (st.dueTo.slice(5) || '…') : { any: 'Due', overdue: 'Overdue', today: 'Today', week: 'Next 7 days', none: 'No date', range: 'Dates' }[st.due];
   const groups = C.tagGroups(TAG_LISTS, TAG, me.id, NAMES, { order: tagListOrder });
   const catName = c => CATS[c] ? CATS[c].name : c;
+  const listsLabel = !st.lists.size ? 'Lists' : st.lists.size === 1 ? label([...st.lists][0]) : 'Lists: ' + st.lists.size;
   const catLabel = !st.cats.size ? 'Category' : st.cats.size === 1 ? catName([...st.cats][0]) : 'Categories: ' + st.cats.size;
   RLX = LINKS_READY ? linkIx() : null;
   const menuGroups = QS.map(q => {
@@ -4930,8 +4936,9 @@ function render() {
     due: () => ['any:Any', 'overdue:Overdue', 'today:Today', 'week:Next 7 days', 'none:No date', 'range:Choose dates'].map(x => fcRow('data-due', x.split(':')[0], x.split(':')[1], st.due === x.split(':')[0])).join('') +
       (st.due === 'range' ? '<div class="f-dates"><label>From<input type="date" id="f-from" value="' + esc(st.dueFrom) + '"></label><label>To<input type="date" id="f-to" value="' + esc(st.dueTo) + '"></label></div>' : '') + rmRow('due'),
     cat: () => (allCats.map(x => fcRow('data-cat', x, catName(x), st.cats.has(x))).join('') || '<p class="f-hint">No categories in this list.</p>') + rmRow('cat'),
+    lists: () => (LISTS.map(x => fcRow('data-flist', x, label(x), st.lists.has(x))).join('') || '<p class="f-hint">No lists.</p>') + rmRow('lists'),
     barmenu: () => { const b = barKeys(); const row = (k, l, n) => fcRow('data-bar', k, l, b.includes(k), n);
-      return '<p class="f-h">Show in the bar</p>' + row('due', 'Due') + groups.map(g => row('tl:' + g.list.id, (tagListFavs.includes(g.list.id) ? '★ ' : '') + g.list.name, g.tags.length)).join('') + row('cat', 'Category') + row('low', 'To check') +
+      return '<p class="f-h">Show in the bar</p>' + row('due', 'Due') + groups.map(g => row('tl:' + g.list.id, (tagListFavs.includes(g.list.id) ? '★ ' : '') + g.list.name, g.tags.length)).join('') + row('cat', 'Category') + row('lists', 'Lists') + row('low', 'To check') +
         '<hr><button class="f-rm" data-minepick>Choose my tags for Mine</button>' + (st.bar ? '<button class="f-rm" data-bardefault>Back to Due and ★ lists</button>' : '') + NOT_SHARED; },
     minepick: () => { const all = groups.flatMap(g => g.tags), sug = C.mineSuggestions(all, TAG_NAME, me), mine = new Set(me.mine_tag_ids || []);
       const pick = (id, l) => fcRow('data-mine-pick', id, l, mine.has(id));
@@ -4945,7 +4952,7 @@ function render() {
       '<button class="fme" type="button" data-mine-tag="' + esc(id) + '" aria-pressed="' + mine.has(id) + '" aria-label="' + (mine.has(id) ? 'Stop counting ' : 'Count ') + esc(TAG_NAME[id]) + ' as Mine" title="' + (mine.has(id) ? 'Counts as Mine' : 'Count as Mine') + '">' + I.person + '</button>')).join('');
     return (g.tags.length > 8 ? '<input class="fm-find" id="popq" placeholder="Find a tag" aria-label="Find a tag" value="' + esc(st.popQ) + '">' : '') + (rows || '<p class="f-hint">' + (q ? 'No tag with that name.' : 'No tags in this list yet.') + '</p>') + rmRow('tl:' + tl); };
   const isTlPop = st.pop && st.pop.startsWith('tl:'), popHtml = isTlPop ? tagMenu(st.pop.slice(3)) : st.pop && pops[st.pop] ? pops[st.pop]() : '';
-  const pop = popHtml ? '<div class="menu-pop' + (isTlPop || ['due', 'cat', 'barmenu', 'minepick'].includes(st.pop) ? ' fm' : '') + '" id="pop" role="menu" data-for="' + esc(st.pop === 'minepick' ? 'mine' : st.pop) + '">' + popHtml + '</div>' : '';
+  const pop = popHtml ? '<div class="menu-pop' + (isTlPop || ['due', 'cat', 'lists', 'barmenu', 'minepick'].includes(st.pop) ? ' fm' : '') + '" id="pop" role="menu" data-for="' + esc(st.pop === 'minepick' ? 'mine' : st.pop) + '">' + popHtml + '</div>' : '';
   const searchOpenNow = st.searchOpen !== false;
   document.documentElement.classList.toggle('search-off', !searchOpenNow);
   const matrix = st.expanded ? '<div class="matrix one">' + quad(st.expanded) + '</div>' : '<div class="matrix">' + quad('B') + quad('A') + quad('D') + quad('C') + '</div>';
@@ -4958,6 +4965,7 @@ function render() {
       const menu = (id, text, on) => '<button class="f" id="' + esc(id) + '" aria-haspopup="menu" aria-expanded="' + (st.pop === id) + '" aria-pressed="' + !!on + '">' + esc(text) + I.chevD + '</button>';
       if (k === 'due') return menu('due', dueLabel, st.due !== 'any');
       if (k === 'cat') return menu('cat', catLabel, st.cats.size);
+      if (k === 'lists') return st.list === 'all' ? menu('lists', listsLabel, st.lists.size) : '';
       if (k === 'low') return '<button class="f" id="lowc" aria-pressed="' + st.lowc + '" title="Items an assistant added with low confidence">To check</button>';
       const g = groups.find(x => x.list.id === k.slice(3)); if (!g) return '';
       const sel = g.tags.filter(id => st.tags.has(id));
@@ -7822,7 +7830,7 @@ function bind() {
   const app = document.getElementById('app');
   bindLogo();
   bindPanels(app);
-  popBtn('due', 'due'); popBtn('cat', 'cat'); popBtn('barmenu', 'barmenu'); popBtn('profile', 'profile');
+  popBtn('due', 'due'); popBtn('cat', 'cat'); popBtn('lists', 'lists'); popBtn('barmenu', 'barmenu'); popBtn('profile', 'profile');
   app.querySelectorAll('.line [id^="tl:"]').forEach(b => popBtn(b.id, b.id));
   app.querySelectorAll('#pop [data-archive-list]').forEach(b => b.onclick = e => { e.stopPropagation(); const id = b.dataset.archiveList; st.pop = null; render(); archiveList(id); });
   app.querySelectorAll('#pop [data-rename-list]').forEach(b => b.onclick = e => { e.stopPropagation(); lbRenaming = b.dataset.renameList; st.pop = null; render(); });
@@ -7852,6 +7860,7 @@ function bind() {
   fAct('due', v => { st.due = v; if (v !== 'range') { st.dueFrom = ''; st.dueTo = ''; st.pop = null; } });
   fAct('tag', x => { st.tags.has(x) ? st.tags.delete(x) : st.tags.add(x); });
   fAct('cat', x => { st.cats.has(x) ? st.cats.delete(x) : st.cats.add(x); });
+  fAct('flist', x => { st.lists.has(x) ? st.lists.delete(x) : st.lists.add(x); });
   fAct('bar', toggleBar);
   fAct('rmbar', k => { toggleBar(k); st.pop = null; });
   fAct('bardefault', () => { st.bar = null; });
@@ -7878,7 +7887,7 @@ function bind() {
   document.getElementById('mine').onclick = e => { e.stopPropagation(); if (mineIds().length) { st.mine = !st.mine; st.pop = null; st.keep.clear(); } else st.pop = st.pop === 'minepick' ? null : 'minepick'; render(); document.getElementById('mine')?.focus(); };
   // the right button (long press on a phone, the menu key) opens what Mine means; the left button switches the filter
   document.getElementById('mine').oncontextmenu = e => { e.preventDefault(); e.stopPropagation(); st.pop = st.pop === 'minepick' ? null : 'minepick'; render(); document.getElementById('mine')?.focus(); };
-  const clear = document.getElementById('clear'); if (clear) clear.onclick = () => { Object.assign(st, { q: '', due: 'any', dueFrom: '', dueTo: '', mine: false, lowc: false, sel: -1 }); st.tags.clear(); st.cats.clear(); st.keep.clear(); render(); };
+  const clear = document.getElementById('clear'); if (clear) clear.onclick = () => { Object.assign(st, { q: '', due: 'any', dueFrom: '', dueTo: '', mine: false, lowc: false, sel: -1 }); st.tags.clear(); st.cats.clear(); st.lists.clear(); st.keep.clear(); render(); };
   app.querySelectorAll('.grp').forEach(b => b.onclick = () => { const q = b.dataset.q; st.collapsed.has(q) ? st.collapsed.delete(q) : st.collapsed.add(q); render(); });
   app.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openTask(b.dataset.open));
   // round 3, adjustments 8 and 9: Weekly review (weeks like files in Windows; ‹ › move the strip; list chips) and its KPI
