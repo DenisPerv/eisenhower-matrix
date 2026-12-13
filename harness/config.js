@@ -4,17 +4,15 @@
    List settings except Stage report - Autonomy, Intake (e2e, project folder, Telegram), monthly budget and the list brief -
    written through the same RPCs as the board (set_autonomy, set_intake, set_project_dir, set_list_brief, set_budget); it replaced the
    Autonomy and Budgets tabs. A list's form has no Save button since 2026-12-10: a changed field saves by itself (listForm). Workload limits are the person's own DB row (db/041); each PC syncs it into its limits file.
-   Reads GET /api/config. Writes this device's limits file through the page's own POST /api/limits (Workload: mothers, lists, Reset all), and
-   Autonomy and budgets with the person's own board sign-in: set_autonomy and set_budget through the board bridge (a hidden frame of
-   http://localhost:8788/harness/bridge.html), or straight through HarnessTransport.rpc on the web copy (never the bridge there). homeos-agent never
-   writes them. On the web /api/config is what the PC last published (harness-web.js, about once a minute while viewed): a saved change is
+   Reads GET /api/config. Writes this device's limits through the transport's POST /api/limits (Workload: mothers, lists, Reset all), and
+   Autonomy and budgets with the person's own board sign-in straight through HarnessTransport.rpc on the web page (the board bridge of the
+   local page was removed 2026-12-13). homeos-agent never writes them. On the web /api/config is what the PC last published (harness-web.js, about once a minute while viewed): a saved change is
    applied to the shown data at once (S.opt) and kept until a read newer than the save shows the board's own value.
    Uses what harness.js hands over (its UI object): el, $, panelHead, panelBody, openPanel, getJson, postJson, renderLimits, restoreSize, markSel, setLit, state, PO, canDo. */
 (function () {
   'use strict';
   var el, $, panelHead, panelBody, openPanel, getJson, postJson, renderLimits, restoreSize, markSel, setLit, state, PO, canDo;   // from harness.js (UI), set on open
   var SVGNS = 'http://www.w3.org/2000/svg';
-  var BOARD = 'http://localhost:8788/';
   var DAY = 864e5;
   var MODES = {
     manual: { n: 'Manual (old)', does: 'Agent does: nothing.', you: 'Comes to you: everything. No longer offered: pick another mode.' },
@@ -79,7 +77,7 @@
   }
 
   /* ---------- Workload (edited in place, saved on change; Maksym 2026-11-11) ---------- */
-  function gateOf(scope) { if (typeof canDo !== 'function') return null; var g = canDo('limits', null, { scope: scope }); return g && g.ok === false ? 'Run local version' + (g.why ? '\n' + g.why : '') : null; }
+  function gateOf(scope) { if (typeof canDo !== 'function') return null; var g = canDo('limits', null, { scope: scope }); return g && g.ok === false ? 'Not available on the web page' + (g.why ? '\n' + g.why : '') : null; }
   function numIn(val, max, label) { var i = el('input', 'cfg-num'); i.type = 'number'; i.step = '1'; i.min = '0'; i.max = String(max); i.value = val; i.setAttribute('aria-label', label); return i; }
   var wlTimer = 0;
   function saveLists(rowsOut, msg, okText) {
@@ -151,43 +149,11 @@
   }
   function meter(live, max) { var m = el('span', 'cfg-meter' + (max > 0 && live >= max ? ' full' : '')); var tr = el('span', 'tr'), f = el('span'); f.style.width = (max ? Math.min(100, live / max * 100) : 0) + '%'; tr.appendChild(f); m.appendChild(tr); m.appendChild(el('b', null, live + ' / ' + max)); if (max > 0 && live >= max) m.appendChild(el('span', 'flag', 'at limit')); return m; }
 
-  /* ---------- the board bridge: writes with the person's own board sign-in (set_autonomy, set_budget) ---------- */
-  var BR = { frame: null, ready: null, wait: {}, n: 0, hello: null };
-  function bridgeReady() {
-    if (BR.ready) return BR.ready;
-    if (location.hostname !== 'localhost') return Promise.reject(new Error('saving needs this page at http://localhost:' + (location.port || '8790') + '/ (the board signs in on localhost; on ' + location.hostname + ' the browser keeps the two apart). Open it there and try again'));
-    BR.ready = new Promise(function (resolve, reject) {
-      var origin = BOARD.replace(/\/$/, ''), done = false;
-      var to = setTimeout(function () { if (!done) { done = true; BR.ready = null; reject(new Error('the board at ' + origin + ' did not answer. Is it running (localhost:8788)?')); } }, 12000);
-      window.addEventListener('message', function (e) {
-        if (e.origin !== origin || !BR.frame || e.source !== BR.frame.contentWindow) return;
-        var m = e.data || {};
-        if (m.bridge === 'loaded') BR.frame.contentWindow.postMessage({ bridge: 'hello' }, origin);
-        else if (m.bridge === 'hello' && !done) { done = true; clearTimeout(to); BR.hello = m; if (m.signedIn) resolve(m); else { BR.ready = null; reject(new Error('not signed in on the board. Sign in at ' + origin + '/board/ in this browser, then try again')); } }
-        else if (m.bridge === 'reply' && BR.wait[m.id]) { var w = BR.wait[m.id]; delete BR.wait[m.id]; if (m.ok) w.ok(m.result); else w.no(Object.assign(new Error(m.error || 'refused'), { code: m.code })); }
-      });
-      if (BR.frame) BR.frame.remove();
-      BR.frame = el('iframe'); BR.frame.hidden = true; BR.frame.title = 'Board bridge'; BR.frame.setAttribute('aria-hidden', 'true'); BR.frame.src = origin + '/harness/bridge.html';
-      document.body.appendChild(BR.frame);
-    });
-    return BR.ready;
-  }
-  // on 127.0.0.1 the board's sign-in (localhost:8788) is out of reach: say so above the controls, with the link
-  function hostNote(p) {
-    if (location.hostname === 'localhost' || (window.HarnessTransport && window.HarnessTransport.rpc)) return;
-    var d = el('div', 'cfg-banner'), u = 'http://localhost:' + (location.port || '8790') + '/' + location.hash, a = el('a', 'lk', u); a.href = u;
-    d.appendChild(el('span', null, 'To save here, open this page at ')); d.appendChild(a); d.appendChild(el('span', null, ': changes are saved with your board sign-in on localhost.')); p.appendChild(d);
-  }
+  /* ---------- board writes: with the person's own board sign-in (set_autonomy, set_budget), through the web page's transport ---------- */
   function boardRpc(name, args) {
     var T = window.HarnessTransport;
-    if (T && typeof T.rpc === 'function') return T.rpc(name, args);   // the web copy: same origin as the board
-    return bridgeReady().then(function () {
-      return new Promise(function (ok, no) {
-        var id = 'r' + (++BR.n) + '-' + Date.now(); BR.wait[id] = { ok: ok, no: no };
-        setTimeout(function () { if (BR.wait[id]) { delete BR.wait[id]; no(new Error('the board did not answer in time')); } }, 20000);
-        BR.frame.contentWindow.postMessage({ bridge: 'rpc', id: id, name: name, args: args }, BOARD.replace(/\/$/, ''));
-      });
-    });
+    if (T && typeof T.rpc === 'function') return T.rpc(name, args);   // the web page: same origin as the board
+    return Promise.reject(new Error('saving works on the web page (/harness/ on the board’s host), signed in on the board'));
   }
 
   /* ---------- Lists (2026-11-13): the board's List settings minus Stage report, through the same RPCs; replaced Autonomy and Budgets ---------- */
@@ -334,7 +300,6 @@
     p.textContent = ''; p.cfgBuilt = false;
     if (!S.data) { p.appendChild(skel()); return; }
     if (!S.data.board) p.appendChild(banner('The board could not be read' + (S.data.board_error ? ': ' + S.data.board_error : '') + '. Lists show once it can.'));
-    hostNote(p);
     var wrap = el('div', 'cfg-au'), side = el('aside', 'cfg-au-side'), main = el('div', 'cfg-au-main'); side.setAttribute('aria-label', 'What each mode means');
     wrap.appendChild(main); wrap.appendChild(side); p.appendChild(wrap);
     var ov = el('section', 'cfg-sec'); ov.appendChild(el('h3', null, 'Overall monthly budget'));
@@ -354,7 +319,7 @@
     ls.forEach(function (l) { var f = LF[l.slug]; if (f && f.id === (l.id || null)) { f.sync(l); sec.appendChild(f.node); } else sec.appendChild(listForm(l)); });   // a kept form stays open, with its status and what is typed
     p.cfgBuilt = true;
     main.appendChild(sec);
-    main.appendChild(el('p', 'cfg-note', 'The same settings as List settings on the board and in the phone app. Changes save on their own, with your own board sign-in' + (web() ? '' : ' (localhost:8788)') + ' through the same calls. AI Brain, Project rules, intake, the brief and budgets only by a household person who owns or edits the list. A list’s cap may not be above the overall cap. To stop a list on one PC, untick it in Workload.'));
+    main.appendChild(el('p', 'cfg-note', 'The same settings as List settings on the board and in the phone app. Changes save on their own, with your own board sign-in through the same calls. AI Brain, Project rules, intake, the brief and budgets only by a household person who owns or edits the list. A list’s cap may not be above the overall cap. To stop a list on one PC, untick it in Workload.'));
     var e0 = el('section', 'cfg-e0'); e0.setAttribute('aria-labelledby', 'cfg-e0h'); var h = el('h3', null, 'Always the person’s, in every mode'); h.id = 'cfg-e0h'; e0.appendChild(h);
     e0.appendChild(el('p', null, 'No mode, precedent, project rule or list brief makes these an agent’s decision.'));
     var u = el('ul'); ((S.data.board && S.data.board.e0) || []).forEach(function (x) { u.appendChild(el('li', null, x)); }); e0.appendChild(u); main.appendChild(e0);
@@ -367,7 +332,7 @@
     var w = WEBST(); if (!w) return false;
     var d = el('div', 'cfg-empty'); d.appendChild(el('b', null, w.state === 'guest' ? 'Household only.' : 'Waiting for the PC to publish.'));
     d.appendChild(document.createTextNode(' ' + (w.text || '')));
-    if (w.state === 'guest') d.appendChild(el('span', 'cfg-st', 'Run local version'));
+    if (w.state === 'guest') d.appendChild(el('span', 'cfg-st', 'Not available on the web page'));
     p.appendChild(d); return true;
   }
   // the shown budget rows after a saved cap (set_budget returns nothing): v null removes the month row
@@ -399,7 +364,7 @@
     var d = S.data; if (!d || !d.published_at || WEBST()) return null;
     var t = new Date(d.published_at), age = Date.now() - t.getTime(), hh = (age > 864e5 ? t.toISOString().slice(0, 10) + ' ' : '') + String(t.getHours()).padStart(2, '0') + ':' + String(t.getMinutes()).padStart(2, '0');
     var pend = Object.keys(S.opt.mode).length + Object.keys(S.opt.cap).length + Object.keys(S.opt.set).length;
-    if (age > 15 * 60000) return el('p', 'cfg-pub', 'Published ' + hh + ' by ' + (d.device || 'the PC') + ': older than 15 minutes, the PC is not publishing now (run the local page there, or harness-web.js serve). Values may be out of date.');
+    if (age > 15 * 60000) return el('p', 'cfg-pub', 'Published ' + hh + ' by ' + (d.device || 'the PC') + ': older than 15 minutes, the PC is not publishing now (start harness-web.js serve there). Values may be out of date.');
     return el('p', 'cfg-pub', 'Published ' + hh + ' by ' + (d.device || 'the PC') + '. The PC republishes within about a minute' + (pend ? '; your ' + pend + ' saved change' + (pend > 1 ? 's show' : ' shows') + ' here until then.' : '.'));
   }
 

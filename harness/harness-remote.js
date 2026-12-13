@@ -8,7 +8,7 @@
      postJson  /api/action  -> rpc/harness_request, then the command's state until the PC that owns the run reports it;
                /api/limits -> rpc/harness_prefs_write on the person's own row (PT409 stale: read again, retried once); each PC syncs it
      events    polls the head's seq every 5 s while the page is visible (60 s hidden) and calls the page's change / runs handlers
-     can       greys what the web cannot carry out now (decisions 2 and 5): "Run local version" with the reason
+     can       greys what the web cannot carry out now (decisions 2 and 5): "Not available on the web page" with the reason
    Sign-in: the board's session (td.auth, Web Lock td.refresh, BroadcastChannel td.auth); signed out on a hosted origin it goes to
    /signin?next=/harness/. Network: only TD_CONFIG.supabaseUrl. Text from the database reaches the page only through harness.js,
    which renders agent text with textContent or its escaping helpers. */
@@ -69,7 +69,7 @@
     });
     return out;
   }
-  // may this reader press this control now? null = yes, else the reason after "Run local version" (decisions 2 and 5)
+  // may this reader press this control now? null = yes, else the reason after "Not available on the web page" (decisions 2 and 5)
   function verdict(ctx, action, s, extra) {
     var dev = ctx.device, label = dev ? dev.label : 'the PC';
     if (action === 'claude') return 'needs this computer (run the local page)';
@@ -382,7 +382,7 @@
         var devSig = silent + '|' + !!(d && d.controls);   // the PC fell silent, came back or switched its controls: render the buttons again
         if (lastDev !== null && devSig !== lastDev) h.change();
         lastDev = devSig;
-        if (silent) h.error('No data from ' + (d ? d.label : 'the PC') + (d && d.beat_at ? ' for ' + Math.round((Date.now() - Date.parse(d.beat_at)) / 60000) + ' min' : '') + (offlineNow() ? ': device offline, its open runs are not closed' : '') + '. Buttons need the local version.');
+        if (silent) h.error('No data from ' + (d ? d.label : 'the PC') + (d && d.beat_at ? ' for ' + Math.round((Date.now() - Date.parse(d.beat_at)) / 60000) + ' min' : '') + (offlineNow() ? ': device offline, its open runs are not closed' : '') + '. Buttons work again once the PC publishes (harness-web.js serve there).');
         else h.open();
         if (!document.hidden) rpc('harness_view', { p_device: device }).catch(function () {});
       }).catch(function (e) { h.error('The web copy cannot be read: ' + friendly(e)); }).then(function () {
@@ -421,6 +421,6 @@
       .then(function (x) { var it = (x[0] || [])[0]; if (!it) return null; var name = ((x[1] || []).filter(function (l) { return l.id === it.list_id; })[0] || {}).name || '?'; return { id: it.id, ref: name + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result || null, card: it.card || null, status: it.status || null }; });
   }
 
-  // rpc and ready: for bridge.js only (the local harness page writes Autonomy and budgets with this origin's sign-in through it)
+  // rpc and ready: the Configurations page (config.js) writes Autonomy, intake and budgets with this origin's sign-in through them
   W.HarnessTransport = { getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();

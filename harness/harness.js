@@ -1,6 +1,6 @@
-/* The transport (#45 plan v4): the page talks to the local server by default; the web copy of this page loads harness-remote.js first,
+/* The transport (#45 plan v4): the web page loads harness-remote.js first (the local page that had no transport was removed 2026-12-13),
    which sets window.HarnessTransport (getJson, postJson, events, can, stamp: what the buttons depend on, so a change renders the open panel again). can(action,session,extra) says whether a control can be carried out
-   now; { ok:false, why } greys it with the hint "Run local version". Locally there is no transport object: everything works as before. */
+   now; { ok:false, why } greys it with the hint "Not available on the web page". Without a transport object the page falls back to same-origin /api/ paths. */
 function harnessTransport(){return window.HarnessTransport||null}
 function startHarness(D,RUNS){
 'use strict';
@@ -957,7 +957,7 @@ function openDayReport(auto){
   openPanel('report');if(!auto){var f=$('p-title');if(f)f.focus()}else $('sr').textContent='Day report opened.'}
 
 /* ---------- results (harness v2 T6): what each closed task brought. The web page reads ai.result from the database for both devices
-   (HarnessTransport.results / taskResult); the local page reads the Done section the close wrote into day-report.md. ---------- */
+   (HarnessTransport.results / taskResult); without a transport the page reads the Done section the close wrote into day-report.md. ---------- */
 function reportDone(src){var out=[];if(!src)return out;var sec=String(src).split(/\n(?=## )/).filter(function(s){return /^## Done\b/.test(s)})[0];if(!sec)return out;
   sec.split(/\n(?=### )/).slice(1).forEach(function(e){var ls=e.split('\n'),id=(e.match(/<!-- task:([0-9a-f-]{36}) -->/i)||[])[1]||null;out.push({id:id,head:ls[0].replace(/^### /,''),md:ls.slice(1).join('\n').replace(/<!-- task:[^>]*-->/,'').replace(/^- \[Result page\]\([^)]*\)\s*$/m,'').trim()})});return out}
 function resultMd(r){if(!r)return'Closed with no result record (by a person, or before harness v2).';var L=[];if(r.goal)L.push('**Goal:** '+r.goal,'');L.push(r.done||'(no summary)','');
@@ -1268,7 +1268,7 @@ function renderLimits(v,msg){var h=$('limits');if(!h)return;h.textContent='';
   v.rows.forEach(function(r){var tr=el('tr');tr.dataset.slug=r.slug;var t=el('td',null,r.name);if(r.on_board===false)t.appendChild(el('span','sub',' not on the board'));tr.appendChild(t);var c=el('td'),cb=el('input');cb.type='checkbox';cb.checked=r.enabled;cb.dataset.f='enabled';cb.setAttribute('aria-label',r.name+' on');c.appendChild(cb);tr.appendChild(c);
     [['max_sessions',r.max_sessions,v.max.max_sessions,' max sessions'],['max_agents_per_session',r.max_agents_per_session,v.max.max_agents_per_session,' max subagents']].forEach(function(x){var td=el('td'),i=num(null,x[1],x[2],r.name+x[3]);i.dataset.f=x[0];td.appendChild(i);tr.appendChild(td)});tr.appendChild(el('td',null,r.live+' live'));tb.appendChild(tr)});tw.appendChild(tb);h.appendChild(tw);
   var acts=el('div','acts');var sv=el('button','btn primary','Save limits');sv.type='button';sv.id='lim-save';var m=el('p','msg');m.id='lim-msg';m.setAttribute('role','status');if(msg){m.textContent=msg.t;m.classList.add(msg.k)}sv.onclick=function(){saveLimits(v,sv)};acts.appendChild(gate(sv,'limits',null,{scope:'any'}));h.appendChild(acts);h.appendChild(m);
-  var lock=function(nodes,scope){var g=canDo('limits',null,{scope:scope});if(!g||g.ok!==false)return;nodes.forEach(function(i){i.disabled=true;i.title='Run local version'+(g.why?'\n'+g.why:'')})};
+  var lock=function(nodes,scope){var g=canDo('limits',null,{scope:scope});if(!g||g.ok!==false)return;nodes.forEach(function(i){i.disabled=true;i.title='Not available on the web page'+(g.why?'\n'+g.why:'')})};
   lock([$('lim-ms'),$('lim-ma')],'defaults');h.querySelectorAll('tr[data-slug]').forEach(function(tr){lock([].slice.call(tr.querySelectorAll('input')),'list:'+tr.dataset.slug)})}
 function saveLimits(v,btn){var n=function(i){return i.value===''?NaN:Number(i.value)},lists={};$('limits').querySelectorAll('tr[data-slug]').forEach(function(tr){var q=function(f){return tr.querySelector('[data-f="'+f+'"]')};lists[tr.dataset.slug]={enabled:q('enabled').checked,max_sessions:n(q('max_sessions')),max_agents_per_session:n(q('max_agents_per_session'))}});
   btn.disabled=true;postJson('/api/limits',{defaults:{max_sessions:n($('lim-ms')),max_agents_per_session:n($('lim-ma'))},lists:lists,base_hash:v.base_hash}).then(function(r){if(r.ok)renderLimits(r.json,{k:'ok',t:'Saved.'});else{btn.disabled=false;var m=$('lim-msg');m.className='msg bad';m.textContent=(r.json.errors||[r.json.error||'Not saved.']).join('; ')}}).catch(function(){btn.disabled=false;var m=$('lim-msg');m.className='msg bad';m.textContent='The server did not answer. Nothing was saved.'})}

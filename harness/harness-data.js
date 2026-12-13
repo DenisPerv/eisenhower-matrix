@@ -107,10 +107,10 @@
   }
 
   // A control the page cannot carry out now (the web copy, #45 decision 5): greyed, not disabled, so it keeps hover and keyboard focus; a click
-  // does nothing; "Run local version" and the reason show on hover and focus (CSS .gw), in the title and through aria-describedby.
+  // does nothing; "Not available on the web page" and the reason show on hover and focus (CSS .gw), in the title and through aria-describedby.
   // node: the control, its click handler already set. verdict: { ok:false, why } or anything else (then the node is returned as it is).
   // make: document.createElement. uid: a stable part of the hint's id. Every text goes through textContent.
-  const LOCAL_HINT = "Run local version";
+  const LOCAL_HINT = "Not available on the web page";
   function gateControl(node, verdict, make, uid) {
     if (!verdict || verdict.ok !== false) return node;
     const why = String(verdict.why || "").slice(0, 200);
