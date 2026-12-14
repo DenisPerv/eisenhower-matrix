@@ -38,6 +38,10 @@ Nothing else: never `db/`, `cli/`, `test/`, `docs/`, `telegram-integration/` or 
 
 The board, the phone app and every later `/<name>/` share the app origin, so they share `localStorage` (`td.auth` holds the Supabase session) and cookies. A per-path CSP does not separate storage. So only first-party code from this repository goes on the app host: a later web app of this repo gets its own folder `<name>/`, published at `/<name>/` with its own CSP row; a web app from anywhere else gets its own Pages project.
 
+## The dev environment (D95, 2026-12-14)
+
+A third address of the app project: the Pages branch alias `dev`, `https://dev.<app>.pages.dev` (household: `https://dev.eisenhower-agentic-planner-app.pages.dev`). It serves the newest tested `development_maxden` build, so a person checks a change there before it goes to production. It uses **the same database and the same tasks** as production (Anastasiia, 2026-12-14: we test the functionality, not the data), so anything done there is real. Behind the existing **Eisenhower previews (app)** Access app (`*.<app>.pages.dev`), so a person signs in through Access first and checks use the service token (`CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET`). Supabase Auth's redirect allow list holds its `/signin`, `/board/` and `/app/` (added 2026-12-14). Deploy: `node scripts/tasksdb/deploy-pages.js --dev` ([deployment/2-deploy.md](deployment/2-deploy.md)); the HomeOS harness runs it after a Do whose plan has a `## Deploy` block ([deployment/README.md](deployment/README.md), "Harness release flow").
+
 ## The Access model: a gate on paths
 
 **Household, since 2026-11-04: the gate on the app host is off.** Access answers before a page loads, so a new person on `/board/` or `/app/` saw the Access login and never reached `/signin` to ask for access. The bypass policy `TasksDashboard public paths (bypass)` is attached first to **Eisenhower gate**; take it off to gate these paths again. What guards the board now: RLS with the whitelist (`db/024`), the board's and the app's own refusal of a login that is not let in. The cost: the pages' code is public. The previews apps stay gated.

@@ -186,3 +186,35 @@ test('click to edit (2026-11-07): an edited description and a typed answer are b
   // the rendered description of the edited raw text still keeps the answer box apart (answer section empty there)
   assert.equal(C.cardView(raw, { check: true, answerable: true }).answer, true);
 });
+
+test('D95: a check on the task itself is answered without closing the task; the legacy check card still closes at once', () => {
+  const task = { status: 'waiting', ai: { check: { n: 1, card_id: 'I1' } }, details: { decision: { v: 1, kind: 'check', in_place: true, round: 1, label_1: 'Accept', label_0: 'Needs changes', answer: null } } };
+  const ch = C.answerDecision(task, 1, 'anastasiia', NOW);
+  assert.equal(ch.status, undefined, 'the task stays waiting: settle.js moves it');
+  assert.equal(ch.details.decision.answer, 1);
+  assert.equal(ch.details.decision.in_place, true);
+  assert.equal(C.inPlaceCheck(task), true);
+  assert.equal(C.checkCard(task), false);
+  assert.match(C.checkWaitNote(task), /answer it here/);
+  assert.match(C.doneBlock(task), /answer it here/);
+  const legacy = { status: 'open', details: { decision: { v: 1, kind: 'check', label_1: 'Accept', label_0: 'Needs changes', answer: null } } };
+  assert.equal(C.answerDecision(legacy, 1, 'm', NOW).status, 'done');
+  assert.equal(C.checkCard(legacy), true);
+  assert.match(C.checkWaitNote(legacy), /its check card/);
+});
+
+test('D95: the check block is a block of its own, newest first; its open answer section shows the box', () => {
+  const md = 'Do the thing.\n\n## Plan\nsteps\n\n---\n\n## Check · 2026-12-14 10:00 (round 1)\n## What was done\nBuilt it.\n## How to check it\nOpen it.\n## Your answer\n' + C.ANSWER_PROMPT + '\n\n## Links\n- [a](https://github.com/o/r/blob/x/a)';
+  const v = C.cardView(md, { check: false, answerable: true });
+  assert.equal(v.answer, true);
+  assert.match(v.blocks[0], /^## Check · 2026-12-14/);
+  assert.match(v.links, /^## Links/);
+});
+
+test('D95: a task accepted and waiting for its deploy', () => {
+  const t = { status: 'waiting', ai: { check: { n: 1, settled_n: 1 }, deploy: { state: 'pending' } } };
+  assert.equal(C.awaitingDeploy(t), true);
+  assert.equal(C.awaitingCheck(t), false);
+  assert.match(C.doneBlock(t), /closes by itself once its deploy has passed/);
+  assert.equal(C.awaitingDeploy({ status: 'done', ai: { deploy: { state: 'done' } } }), false);
+});

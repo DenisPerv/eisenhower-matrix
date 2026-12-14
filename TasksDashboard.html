@@ -1874,12 +1874,14 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   // value is not 1 or 0, or the answer was already applied (applied_at set: too late to change it). Every answer also sets status done,
   // so the card closes at once (2026-11-07); for a check or Delegate card settle.js still moves the original task on its next read: it
   // reads closed cards with settled_at unset and the answer before the status (card contract 1)
+  // D95 (2026-12-14, Anastasiia): a check on the task itself (details.decision.in_place) never closes the task: the answer alone is written,
+  // and settle.js moves the task (Accept: done, or waits for its deploy; Needs changes: back to Plan)
   function answerDecision(t, value, who, nowIso) {
     const d = decisionOf(t);
     if (!d || d.applied_at || (value !== 1 && value !== 0)) return null;
     const details = plainDetails(t.details);
     details.decision = Object.assign({}, details.decision, { answer: value, answered_by: who || null, answered_at: nowIso });
-    return { details, status: 'done' };
+    return inPlaceCheck(t) ? { details } : { details, status: 'done' };
   }
   // the Done control (Max 2026-11-11): shown on every task, off with a reason when completing by hand would be wrong; '' = may complete.
   // The same rule for the board card's button and the task window's checkbox
@@ -1891,12 +1893,19 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     // only while an answer is still possible: once applied_at is set answerDecision refuses and the answer buttons are off, so the Done
     // control is the only way left to close a card the harness answered, applied and returned to the board (2026-11-14, #28)
     const dec = decisionOf(t);
-    if (dec && !dec.applied_at) return 'A decision card: answer it, the answer closes it.';
-    if (awaitingCheck(t)) return 'Waits for your check: answer its check card.';
+    if (dec && !dec.applied_at) return inPlaceCheck(t) ? checkWaitNote(t) : 'A decision card: answer it, the answer closes it.';
+    if (awaitingCheck(t)) return checkWaitNote(t);
+    if (awaitingDeploy(t)) return 'Accepted: it closes by itself once its deploy has passed.';
     if (t.status === 'waiting') return 'Waiting for an answer or another task.';
     return '';
   }
   const decisionKind = t => { const d = t && isPlain(t.details) && isPlain(t.details.decision) ? t.details.decision : null; return d && typeof d.kind === 'string' ? d.kind : null; };
+  // D95: the check lives on the task itself (no separate "Check:" item); checkCard is the legacy separate card (stored order, no reordering)
+  const inPlaceCheck = t => decisionKind(t) === 'check' && t.details.decision.in_place === true;
+  const checkCard = t => decisionKind(t) === 'check' && !inPlaceCheck(t);
+  const checkWaitNote = t => inPlaceCheck(t) ? 'Waits for your check: answer it here (Accept or Needs changes).' : 'Waits for your check: answer its check card.';
+  // D95 / defect 2: accepted, waiting for the harness to release and deploy it
+  const awaitingDeploy = t => !!t && t.status === 'waiting' && isPlain(t.ai) && isPlain(t.ai.deploy) && t.ai.deploy.state === 'pending';
 
   // ---- harness configurations (HomeOS plan T14-T16, db/032): Autonomy modes and the Decision section ----
   // a list's mode is never inherit (default guided); a task's is inherit unless a person set it (set_autonomy). A task that inherits
@@ -2147,7 +2156,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     const part = lines.slice(0, a.at + 1).concat(keep, body ? body.split('\n') : []);
     return part.concat(a.end < lines.length ? [''].concat(lines.slice(a.end)) : []).join('\n');
   }
-  const MD_BLOCK = /^## (?:(?:Plan|Result|Next|Decisions|Deviations|Usage log|Your answer)(?![\p{L}\p{N}_-])|Delegate · |Answer \(read )/u;
+  const MD_BLOCK = /^## (?:(?:Plan|Result|Next|Decisions|Deviations|Usage log|Your answer)(?![\p{L}\p{N}_-])|Delegate · |Check · |Answer \(read )/u;
   // the text split at the fixed block headings, in stored order. Text before the first heading is the first block; no heading inside a code fence counts
   function mdBlocks(md) {
     const blocks = [];
@@ -3687,7 +3696,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
@@ -4597,7 +4606,7 @@ function cardHtml(t, q, g) {
   const linkBadges = (wt.length ? '<span class="tb wt" title="Waiting for ' + esc(wt.map(x => ref(x) + ' ' + plain(x.title)).join(', ')) + '"><span class="wl">Waiting for&nbsp;</span><span class="ws" aria-hidden="true">Wait&nbsp;</span>' + wt.length + '</span>' : '') +
     (pg ? '<span class="tb pg" title="' + pg.done + ' of ' + pg.total + ' subtasks done">' + pg.done + '/' + pg.total + '<i style="--p:' + Math.round(100 * pg.done / pg.total) + '%"></i></span>' : '');
   const badges = '<span class="tbs">' + linkBadges + (lowConf(t) ? '<span class="tb ai" title="Added by an assistant with low confidence' + (t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : '') + '; check it">check</span>' : '') +
-    (C.awaitingCheck(t) ? '<span class="tb check">waits for your check</span>' : t.status !== 'open' && !C.CLOSED.includes(t.status) ? '<span class="tb">' + esc(t.status.replace('_', ' ')) + '</span>' : '') +
+    (C.awaitingCheck(t) ? '<span class="tb check">waits for your check</span>' : C.awaitingDeploy(t) ? '<span class="tb check">waits for its deploy</span>' : t.status !== 'open' && !C.CLOSED.includes(t.status) ? '<span class="tb">' + esc(t.status.replace('_', ' ')) + '</span>' : '') +
     (t.category !== 'task' && C.showSource(L, st.list !== 'all') ? '<span class="tb">' + esc(CATS[t.category] ? CATS[t.category].name : t.category) + '</span>' : '') + '</span>';
   const num = L.number ? '<button class="ref" data-copy="' + t.id + '" aria-label="Copy number ' + ref(t) + '">' + ref(t) + '</button>' : '<span></span>';
   const tagIds = cardTags(t);
@@ -5396,7 +5405,7 @@ function openTask(id, quad, opts) {
   // person changed. A new task, an empty one or a draft opens on the raw text. Your answer works the same way: rendered once it has text
   const notesBase = dr.notes !== undefined ? dr.notes : t ? t.notes : '';
   const readFirst = !!t && dr.notes === undefined && (!!notesBase.trim() || !editable);
-  const view = readFirst ? C.cardView(notesBase, { check: C.decisionKind(t) === 'check', answerable: editable }) : null;
+  const view = readFirst ? C.cardView(notesBase, { check: C.checkCard(t), answerable: editable }) : null;
   const ansHtml = view && view.answer && !(t && C.delegateQuestions(t, notesBase)) ? '<div class="fans"><div class="flabel" id="fans-l">Your answer</div><div class="md fans-r" id="fans-r"' + (editable ? ' tabindex="0" title="Click to edit"' : '') + ' hidden></div><textarea class="rt fraw" id="fans" rows="3" aria-labelledby="fans-l" placeholder="Write your answer. Agents read it on the next scan."></textarea></div>' : '';
   const readInner = v => v.blocks.length || v.links ? '<div class="md fmd">' + C.cardViewHtml(v) + '</div>' : '<p class="n">No description</p>';
   const readHtml = ansHtml + (!readFirst && !editable ? '' : '<div id="fread"' + (readFirst ? '' : ' hidden') + (editable ? ' tabindex="0" title="Click to edit" aria-describedby="fn-l"' : '') + '>' + (readFirst ? readInner(view) : '') + '</div>');
@@ -5433,7 +5442,7 @@ function openTask(id, quad, opts) {
   const tlAny = TV.sections.some(s => s.cells.some(c => c.some(b => /^tl:/.test(b) && TAG_LISTS[b.slice(3)]))); // Find a tag shows only with a tag list block to filter
   let formHtml = '<form method="dialog"><div class="tk-head"><div class="tk-tl"><h2 class="tk-h sr" id="tk-h" tabindex="-1">' + (t ? (editable ? 'Edit task' : 'Task') : 'New task') + '</h2>' + contHtml +
     // Max 2026-11-11: the check note sits on the same line as Continue in Claude
-    (t && C.awaitingCheck(t) ? '<p class="note tk-wait">Waits for your check: answer its check card.</p>' : '') + '</div>' +
+    (t && C.awaitingCheck(t) ? '<p class="note tk-wait">' + esc(C.checkWaitNote(t)) + '</p>' : t && C.awaitingDeploy(t) ? '<p class="note tk-wait">Accepted: waits for its deploy, then closes by itself.</p>' : '') + '</div>' +
     '<span class="tk-pos" id="tk-pos"' + (t ? ' data-q="' + t.q + '"' : '') + (pos ? '' : ' hidden') + '>' + esc(pos || '') + '</span></div>' +
     (o.notice ? '<p class="note" role="status">' + esc(o.notice) + '</p>' : '') +
     (locked ? '<p class="note">' + (t.status === 'done' ? 'Done' : 'Cancelled') + (t.doneAt ? ' ' + fmtDay(t.doneAt) : '') + '. Read only. Restore it from the archive to change it.</p>' : '') +
@@ -5557,7 +5566,7 @@ function openTask(id, quad, opts) {
   const editDesc = () => { if (!editable || !freadEl || !fnEl.hidden) return; freadEl.hidden = true; fnEl.hidden = false; fitRaw(); fnEl.focus(); caretEnd(fnEl); };
   const renderDesc = () => {
     if (!freadEl || fnEl.hidden || !descNow().trim()) return;
-    freadEl.innerHTML = readInner(C.cardView(descNow(), { check: C.decisionKind(t) === 'check', answerable: editable }));
+    freadEl.innerHTML = readInner(C.cardView(descNow(), { check: C.checkCard(t), answerable: editable }));
     freadEl.hidden = false; fnEl.hidden = true;
   };
   const editAns = () => { if (!ansR || ansR.hidden) return; ansR.hidden = true; ansEl.hidden = false; ansEl.focus(); caretEnd(ansEl); };
@@ -6167,7 +6176,7 @@ function continueHtml(t, slug) {
 async function openArchivedTask(id, list, opener) {
   const r = await rest('GET', 'items?select=*&id=eq.' + id);
   if (!r.ok || !r.json[0]) { toast(r.ok ? 'That task is gone.' : r.err.message); return; }
-  const t = C.rowToTask(r.json[0]), view = C.cardView(t.notes, { check: C.decisionKind(t) === 'check', answerable: false }), cont = continueHtml(t, list && list.slug);
+  const t = C.rowToTask(r.json[0]), view = C.cardView(t.notes, { check: C.checkCard(t), answerable: false }), cont = continueHtml(t, list && list.slug);
   dialogShell('<form method="dialog" class="ro-task"><div class="tk-head"><div class="tk-tl"><h2 class="tk-h">Task</h2>' + cont + '</div></div><p class="note">In the archived list ' + esc(list ? list.name : '') + '. Read only.</p>' +
     '<div class="flabel">Title</div><div class="ro-title">' + mdInline(t.title) + '</div>' +
     '<div class="fbar"><p class="fwho"><span class="fref">' + esc((list ? list.slug + ' ' : '') + '#' + t.num) + '</span></p></div>' +

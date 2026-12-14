@@ -11,6 +11,9 @@ node scripts/tasksdb/deploy-pages.js --project <name> --ref <sha>   # build and 
 node scripts/tasksdb/deploy-pages.js --project <name> --status [--timeout <ms>]   # step 1 and 3: hosted version.json vs release_maxden
 node scripts/tasksdb/deploy-pages.js --project <old> --redirect-to <origin> [--permanent]   # a redirect-only upload for a retired host
 node scripts/tasksdb/deploy-pages.js --project <old> --layout legacy --ref <sha>            # rebuild the single-host layout (board at /)
+node scripts/tasksdb/deploy-pages.js --dev                                    # the dev environment: origin/development_maxden to branch dev, its /version.json checked
+node scripts/tasksdb/deploy-pages.js                                          # the app host, production: origin/release_maxden
+node scripts/tasksdb/deploy-pages.js --status                                 # step 3: the hosted version is release_maxden
 node scripts/tasksdb/deploy-pages.js --project <name> --set landing|app --dry-run           # force a file set (dry runs of any project)
 node scripts/tasksdb/deploy-pages.js --project <name> --src <dir> --dry-run                 # build from a working tree instead of a release commit (dry run only)
 ```

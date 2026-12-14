@@ -1215,6 +1215,7 @@ function cardHTML(t, i, ro, row) {
   if (pg) meta += `<span class="badge pg"><span class="vh">Subtasks done: </span>${pg.done}/${pg.total}<i aria-hidden="true" style="--p:${Math.round(100 * pg.done / pg.total)}%"></i></span>`;
   if (lowConf(t)) meta += `<span class="badge" title="Added by an assistant with low confidence${t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : ''}">To check</span>`;
   if (C.awaitingCheck(t)) meta += '<span class="badge st">waits for your check</span>';
+  else if (C.awaitingDeploy(t)) meta += '<span class="badge st">waits for its deploy</span>';
   else if (t.status && t.status !== 'open') meta += `<span class="badge st">${esc(t.status)}</span>`;
   if (t.category !== 'task' && showSource()) meta += `<span class="badge">${esc((D.categories[t.category] || {}).name || t.category)}</span>`;
   if (CL.created && t.createdAt) meta += `<span class="badge">created ${dayLabel(t.createdAt)}</span>`;
@@ -1518,7 +1519,7 @@ function openTask(id, swap, draft) {
      the rendered text (not a link) shows the raw text and focus leaving the field renders it again (2026-11-07), so a save changes only what
      the person changed. An empty task or a draft opens on the raw text. Your answer works the same way once it has text */
   const notesBase = draft ? draft.notes : t.notes, readFirst = !draft && (!!notesBase.trim() || ro);
-  const view = readFirst ? C.cardView(notesBase, { check: C.decisionKind(t) === 'check', answerable: !ro }) : null;
+  const view = readFirst ? C.cardView(notesBase, { check: C.checkCard(t), answerable: !ro }) : null;
   /* a Delegate card with questions (C.delegateQuestions, web: openTask dqOn): the Decision section asks them and the free answer box is hidden */
   const dq = C.delegateQuestions(t, notesBase);
   const ansHtml = view && view.answer && !dq ? `<div class="fans"><label class="flabel" for="t-ans">Your answer</label><div class="md" id="t-ans-r"${ro ? '' : ' tabindex="0"'} hidden></div><textarea class="inp" id="t-ans" rows="3" placeholder="Write your answer. Agents read it on the next scan."></textarea></div>` : '';
@@ -1589,7 +1590,7 @@ function openTask(id, swap, draft) {
   $('#task-body').innerHTML = `
     ${lowConf(t) ? `<p class="note info">Added by an assistant with low confidence${t.aiConfidence !== null ? ` (${t.aiConfidence.toFixed(2)})` : ''}. Check the list and the text.</p>` : ''}
     ${closed ? `<div class="banner">${ic('lock')}<span>${t.status === 'done' ? 'Done' : 'Cancelled'}${t.doneAt ? ' ' + ymd(t.doneAt) : ''}. Restore it from Me, Archive, to change it.</span></div>` : ''}
-    ${C.awaitingCheck(t) ? '<p class="note info">Waits for your check: answer its check card.</p>' : ''}
+    ${C.awaitingCheck(t) ? '<p class="note info">' + esc(C.checkWaitNote(t)) + '</p>' : C.awaitingDeploy(t) ? '<p class="note info">Accepted: waits for its deploy, then closes by itself.</p>' : ''}
     <div class="note" id="t-conflict" role="alert" hidden></div>
     ${sectionsHtml}${hiddenHtml}
     ${ro ? '' : `<div class="dangerrow"><button type="button" class="btn" data-act="t-cancel">Mark cancelled</button>${canDel(t) ? '<button type="button" class="btn danger" data-act="t-delete">Delete</button>' : ''}</div>`}`;
@@ -1597,7 +1598,7 @@ function openTask(id, swap, draft) {
   hideAsk(); renderTTags(); renderLinks(); drawAutoRow();
   const au = $('#t-au'); if (au) au.onchange = () => changeAutonomy(au.value);
   const dn = $('#t-done'); if (dn && !dn.disabled) dn.onchange = () => { if (dn.checked) doneFromSheet(); };
-  TS.notes0 = notesBase; TS.fn0 = $('#t-desc').value; TS.check = C.decisionKind(t) === 'check'; drawDq();
+  TS.notes0 = notesBase; TS.fn0 = $('#t-desc').value; TS.check = C.checkCard(t); drawDq();
   TS.dates = dateInputs(); TS.snap = draft ? null : snapTask();
   if (draft) onTaskInput();
   if (showSource()) loadSources(t.id);
@@ -3046,7 +3047,7 @@ async function part2Click(a, b) {
     case 'alist-open': {
       /* a task of an archived list: not loaded with the board, read fresh and shown read only (card contract 7); no Continue button on the phone */
       const r = await D.archivedTask(id); if (!r.ok) { toast(r.err.message); break; }
-      const x = r.task, list = mePage && mePage.rows ? mePage.rows.find(l => l.id === b.dataset.list) : null, v = C.cardView(x.notes, { check: C.decisionKind(x) === 'check', answerable: false });
+      const x = r.task, list = mePage && mePage.rows ? mePage.rows.find(l => l.id === b.dataset.list) : null, v = C.cardView(x.notes, { check: C.checkCard(x), answerable: false });
       $('#ro-h').textContent = '#' + x.num;
       $('#ro-body').innerHTML = `<div class="banner">${ic('lock')}<span>In the archived list ${esc(list ? list.name : '')}. Read only.</span></div><h3 style="margin:0 0 10px;font:600 17px/1.35 var(--ui)">${esc(plainT(x.title))}</h3>${v.blocks.length || v.links ? `<div class="md fmd">${C.cardViewHtml(v)}</div>` : '<p class="src">No description.</p>'}`;
       openDlg('dlg-ro'); break;

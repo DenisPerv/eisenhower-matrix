@@ -32,3 +32,24 @@ How the AI deploys TasksDashboard and its landing page to the two hosts on Cloud
 | Env names | `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (Pages: Edit), `TASKSDB_PAGES_PROJECT` (the app project), `TASKSDB_SITE_PROJECT` (the landing project), `TASKSDB_PAGES_BRANCH` (the project's production branch, default `main`), `TASKSDB_PAGES_URL` (optional, default `https://<project>.pages.dev`), `CF_ACCESS_CLIENT_ID`, `CF_ACCESS_CLIENT_SECRET` |
 
 The setup steps and the verified Cloudflare facts are in [../hosting.md](../hosting.md); the household's own decisions are kept with its plans outside this repository.
+
+## Harness release flow (D95, 2026-12-14): dev, then production
+
+Under AI Brain (set by a household person) a HomeOS harness task whose approved plan carries a `## Deploy` block goes dev → check → production with no further step from the person (Anastasiia, 2026-12-14). It is the AI Brain exception of [../../CLAUDE.md](../../CLAUDE.md) "Local first", run by HomeOS scripts, never by a session:
+
+1. **Dev.** After the Do, the harness runs the block's test, deploys the pushed `development_maxden` sha to the dev environment ([../hosting.md](../hosting.md), "The dev environment") and runs e2e there. A pass opens the person's check on the task itself, with the dev address; a fail sends the task back to Plan.
+2. **Check.** The person opens the dev address and answers Accept or Needs changes on the task. Needs changes: back to Plan; dev keeps that build until the next Do.
+3. **Production.** On Accept: the deploy-readiness judge, a fresh dev deploy and e2e for the same sha, then `release_maxden` fast-forwarded to that sha and pushed (a branch that diverged goes to the person), the production deploy, the post-deploy check, and the task closes with the release sha and the rollback command. A failed check rolls back to the release before; the task goes back to Do once, then to the person.
+
+The commands a plan copies into its block, word for word (the block's `source` is `CLAUDE.md, docs/deployment/2-deploy.md, docs/deployment/README.md`):
+
+- test: `node --test "test/*.test.js"`
+- preview: `node scripts/tasksdb/deploy-pages.js --dev`
+- preview_url_from: `https://dev\.eisenhower-agentic-planner-app\.pages\.dev`
+- e2e: `node test/e2e.mjs --url ${preview_url}/board/ --access-env <env file> --env <env file> --out <dir> --smoke`
+- deploy: `node scripts/tasksdb/deploy-pages.js`
+- check: `node scripts/tasksdb/deploy-pages.js --status`
+- rollback: `node scripts/tasksdb/deploy-pages.js --ref <sha>`
+- branch: `release_maxden`
+
+The harness runs a command where its script lives: test and e2e in this repository, `deploy-pages.js` from the HomeOS root. `<env file>` is HomeOS `localConfigs/.env` (by path; its values are never printed), `<dir>` the task's folder, `<sha>` in the rollback the release before this one.

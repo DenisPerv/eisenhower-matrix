@@ -212,12 +212,14 @@
   // value is not 1 or 0, or the answer was already applied (applied_at set: too late to change it). Every answer also sets status done,
   // so the card closes at once (2026-11-07); for a check or Delegate card settle.js still moves the original task on its next read: it
   // reads closed cards with settled_at unset and the answer before the status (card contract 1)
+  // D95 (2026-12-14, Anastasiia): a check on the task itself (details.decision.in_place) never closes the task: the answer alone is written,
+  // and settle.js moves the task (Accept: done, or waits for its deploy; Needs changes: back to Plan)
   function answerDecision(t, value, who, nowIso) {
     const d = decisionOf(t);
     if (!d || d.applied_at || (value !== 1 && value !== 0)) return null;
     const details = plainDetails(t.details);
     details.decision = Object.assign({}, details.decision, { answer: value, answered_by: who || null, answered_at: nowIso });
-    return { details, status: 'done' };
+    return inPlaceCheck(t) ? { details } : { details, status: 'done' };
   }
   // the Done control (Max 2026-11-11): shown on every task, off with a reason when completing by hand would be wrong; '' = may complete.
   // The same rule for the board card's button and the task window's checkbox
@@ -229,12 +231,19 @@
     // only while an answer is still possible: once applied_at is set answerDecision refuses and the answer buttons are off, so the Done
     // control is the only way left to close a card the harness answered, applied and returned to the board (2026-11-14, #28)
     const dec = decisionOf(t);
-    if (dec && !dec.applied_at) return 'A decision card: answer it, the answer closes it.';
-    if (awaitingCheck(t)) return 'Waits for your check: answer its check card.';
+    if (dec && !dec.applied_at) return inPlaceCheck(t) ? checkWaitNote(t) : 'A decision card: answer it, the answer closes it.';
+    if (awaitingCheck(t)) return checkWaitNote(t);
+    if (awaitingDeploy(t)) return 'Accepted: it closes by itself once its deploy has passed.';
     if (t.status === 'waiting') return 'Waiting for an answer or another task.';
     return '';
   }
   const decisionKind = t => { const d = t && isPlain(t.details) && isPlain(t.details.decision) ? t.details.decision : null; return d && typeof d.kind === 'string' ? d.kind : null; };
+  // D95: the check lives on the task itself (no separate "Check:" item); checkCard is the legacy separate card (stored order, no reordering)
+  const inPlaceCheck = t => decisionKind(t) === 'check' && t.details.decision.in_place === true;
+  const checkCard = t => decisionKind(t) === 'check' && !inPlaceCheck(t);
+  const checkWaitNote = t => inPlaceCheck(t) ? 'Waits for your check: answer it here (Accept or Needs changes).' : 'Waits for your check: answer its check card.';
+  // D95 / defect 2: accepted, waiting for the harness to release and deploy it
+  const awaitingDeploy = t => !!t && t.status === 'waiting' && isPlain(t.ai) && isPlain(t.ai.deploy) && t.ai.deploy.state === 'pending';
 
   // ---- harness configurations (HomeOS plan T14-T16, db/032): Autonomy modes and the Decision section ----
   // a list's mode is never inherit (default guided); a task's is inherit unless a person set it (set_autonomy). A task that inherits
@@ -485,7 +494,7 @@
     const part = lines.slice(0, a.at + 1).concat(keep, body ? body.split('\n') : []);
     return part.concat(a.end < lines.length ? [''].concat(lines.slice(a.end)) : []).join('\n');
   }
-  const MD_BLOCK = /^## (?:(?:Plan|Result|Next|Decisions|Deviations|Usage log|Your answer)(?![\p{L}\p{N}_-])|Delegate · |Answer \(read )/u;
+  const MD_BLOCK = /^## (?:(?:Plan|Result|Next|Decisions|Deviations|Usage log|Your answer)(?![\p{L}\p{N}_-])|Delegate · |Check · |Answer \(read )/u;
   // the text split at the fixed block headings, in stored order. Text before the first heading is the first block; no heading inside a code fence counts
   function mdBlocks(md) {
     const blocks = [];
@@ -2025,7 +2034,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
