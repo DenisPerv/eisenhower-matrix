@@ -4941,7 +4941,7 @@ function render() {
     due: () => ['any:Any', 'overdue:Overdue', 'today:Today', 'week:Next 7 days', 'none:No date', 'range:Choose dates'].map(x => fcRow('data-due', x.split(':')[0], x.split(':')[1], st.due === x.split(':')[0])).join('') +
       (st.due === 'range' ? '<div class="f-dates"><label>From<input type="date" id="f-from" value="' + esc(st.dueFrom) + '"></label><label>To<input type="date" id="f-to" value="' + esc(st.dueTo) + '"></label></div>' : '') + rmRow('due'),
     cat: () => (allCats.map(x => fcRow('data-cat', x, catName(x), st.cats.has(x))).join('') || '<p class="f-hint">No categories in this list.</p>') + rmRow('cat'),
-    lists: () => (LISTS.map(x => fcRow('data-flist', x, label(x), st.lists.has(x))).join('') || '<p class="f-hint">No lists.</p>') + rmRow('lists'),
+    lists: () => (st.list !== 'all' ? '<p class="f-hint">Pick lists to see together; the board switches to All.</p>' : '') + (LISTS.map(x => fcRow('data-flist', x, label(x), st.list !== 'all' ? x === st.list : st.lists.has(x))).join('') || '<p class="f-hint">No lists.</p>') + rmRow('lists'),
     barmenu: () => { const b = barKeys(); const row = (k, l, n) => fcRow('data-bar', k, l, b.includes(k), n);
       return '<p class="f-h">Show in the bar</p>' + row('due', 'Due') + groups.map(g => row('tl:' + g.list.id, (tagListFavs.includes(g.list.id) ? '★ ' : '') + g.list.name, g.tags.length)).join('') + row('cat', 'Category') + row('lists', 'Lists') + row('low', 'To check') +
         '<hr><button class="f-rm" data-minepick>Choose my tags for Mine</button>' + (st.bar ? '<button class="f-rm" data-bardefault>Back to Due and ★ lists</button>' : '') + NOT_SHARED; },
@@ -4970,7 +4970,7 @@ function render() {
       const menu = (id, text, on) => '<button class="f" id="' + esc(id) + '" aria-haspopup="menu" aria-expanded="' + (st.pop === id) + '" aria-pressed="' + !!on + '">' + esc(text) + I.chevD + '</button>';
       if (k === 'due') return menu('due', dueLabel, st.due !== 'any');
       if (k === 'cat') return menu('cat', catLabel, st.cats.size);
-      if (k === 'lists') return st.list === 'all' ? menu('lists', listsLabel, st.lists.size) : '';
+      if (k === 'lists') return menu('lists', st.list === 'all' ? listsLabel : 'Lists', st.list === 'all' ? st.lists.size : 0);   // 2026-12-14: in every view; picking a list from one list opens All (see flist)
       if (k === 'low') return '<button class="f" id="lowc" aria-pressed="' + st.lowc + '" title="Items an assistant added with low confidence">To check</button>';
       const g = groups.find(x => x.list.id === k.slice(3)); if (!g) return '';
       const sel = g.tags.filter(id => st.tags.has(id));
@@ -7865,7 +7865,11 @@ function bind() {
   fAct('due', v => { st.due = v; if (v !== 'range') { st.dueFrom = ''; st.dueTo = ''; st.pop = null; } });
   fAct('tag', x => { st.tags.has(x) ? st.tags.delete(x) : st.tags.add(x); });
   fAct('cat', x => { st.cats.has(x) ? st.cats.delete(x) : st.cats.add(x); });
-  fAct('flist', x => { st.lists.has(x) ? st.lists.delete(x) : st.lists.add(x); });
+  fAct('flist', x => {
+    // from one list: switch to All with that list kept, then toggle the one clicked (2026-12-14, Anastasiia could not find the filter in a list view)
+    if (st.list !== 'all') { const cur = st.list; st.list = 'all'; st.expanded = null; st.lists.clear(); st.lists.add(cur); }
+    st.lists.has(x) ? st.lists.delete(x) : st.lists.add(x);
+  });
   fAct('bar', toggleBar);
   fAct('rmbar', k => { toggleBar(k); st.pop = null; });
   fAct('bardefault', () => { st.bar = null; });
