@@ -619,10 +619,14 @@
   }
   const readFilterBar = raw => strs(raw) ? [...new Set(raw.filter(k => FILTER_BAR_KEY.test(k)))] : null;
   const defaultFilterBar = favs => ['due'].concat((favs || []).map(id => 'tl:' + id), ['lists']);
+  // 2026-12-14: a bar saved before the Lists filter (filterBarV < 1) gets Lists once at its end, so a customised bar shows the new button;
+  // removing it later sticks, because every save writes filterBarV 1
+  const FILTER_BAR_V = 1;
+  const migrateFilterBar = (bar, v) => (bar && !(v >= FILTER_BAR_V) && !bar.includes('lists') ? bar.concat(['lists']) : bar);
   // the Lists filter (2026-12-13): keys = list ids ticked; nothing ticked = no filter; it applies only while the board shows All lists (view 'all')
   const listFilterHit = (list, keys, view) => view !== 'all' || !keys || !keys.length || keys.includes(list);
   const PREFS_DEFAULTS = { version: 2, theme: 'auto', view: 'matrix', list: 'all', listOrder: [], tagOrder: [], axes: { fx: 0.5, fy: 0.5 }, menuCollapsed: [], cards: { mode: 'collapsed', flipped: [] }, settings: SETTINGS_DEFAULTS,
-    cardLayout: CARD_LAYOUT_DEFAULTS, welcomeSeen: false, welcomeVersion: 0, tagListOrder: [], tagListOrderV: 0, tagListFavs: [], taskSwitcher: 'standard', filters: FILTERS_DEFAULTS, filterBar: null, listBar: null, searchRow: 'expanded' };
+    cardLayout: CARD_LAYOUT_DEFAULTS, welcomeSeen: false, welcomeVersion: 0, tagListOrder: [], tagListOrderV: 0, tagListFavs: [], taskSwitcher: 'standard', filters: FILTERS_DEFAULTS, filterBar: null, filterBarV: 0, listBar: null, searchRow: 'expanded' };
   // the welcome shows while welcomeVersion < WELCOME_VERSION (2: two panels; 3: one card with the Urgency and Card layout forms, 2026-10-29); closing it sets
   // WELCOME_VERSION. welcomeSeen stays for clients that only know it
   const WELCOME_VERSION = 3;
@@ -666,6 +670,7 @@
     if (strs(raw.tagListFavs)) p.tagListFavs = [...new Set(raw.tagListFavs.filter(tlOk))];
     p.filters = readFilters(raw.filters);
     p.filterBar = readFilterBar(raw.filterBar);
+    if (Number.isInteger(raw.filterBarV) && raw.filterBarV >= 0 && raw.filterBarV <= 1000) p.filterBarV = raw.filterBarV;
     p.listBar = readListBar(raw.listBar);
     if (SEARCH_ROW_STATES.includes(raw.searchRow)) p.searchRow = raw.searchRow;
     return p;
@@ -2029,7 +2034,7 @@
     ASSIGNEE_DEFAULT, isHomeosList, homeosAssigneeTag, assigneeOnListChange,
     createdList, listNameClash, freeListName, localStamp, backupLine, deleteLosers, isSystemList, LIST_PANEL_MAX, LIST_BAR_DEFAULT, readListBar, listBarOf, listPanels, listBarZone, listBarMove, listBarStep, listBarCount, listBarSetTwo, listBarOrder, VIEWS, dueSoon, mergeTagDefs, tagDefsFilter,
     CARD_LAYOUT_DEFAULTS, CARD_FIELDS, readCardLayout, LAYOUT_ZONES, LAYOUT_BLOCKS, LAYOUT_FIXED, LAYOUT_DEFAULTS, readZones, layoutZones, layoutStore, layoutMove, TASK_BLOCKS, TASK_NEVER_HIDDEN, TASK_CREATE_SKIP, TASK_LAYOUT_V, TASK_SECTIONS_MAX, TASK_SECTION_NAME_MAX, TASK_COLS, TASK_LAYOUT_DEFAULTS, readTaskLayout, taskSectionName, taskTagListOrder, taskLayoutExpand, taskLayoutView, taskLayoutStore, taskLayoutMove, taskLayoutHide, taskLayoutAddSection, taskLayoutRename, taskLayoutSetCols, taskLayoutSetWidth, TASK_WIDTHS, taskLayoutMoveSection, taskLayoutRemoveSection, cardExpanded, descClip, cardFacts, cardTagIds, showSource, cardLayoutTagLists,
-    TAG_LIST_RIGHTS, tagListRights, moveTargets, tagGroups, tagFilterHit, dueMatch, DUE_KINDS, FILTERS_DEFAULTS, listFilterHit, readFilters, readFilterBar, defaultFilterBar, mineSuggestions, noticeText, canShare, menuMove,
+    TAG_LIST_RIGHTS, tagListRights, moveTargets, tagGroups, tagFilterHit, dueMatch, DUE_KINDS, FILTERS_DEFAULTS, listFilterHit, readFilters, readFilterBar, defaultFilterBar, migrateFilterBar, FILTER_BAR_V, mineSuggestions, noticeText, canShare, menuMove,
     tagListReorder, sortWrites, tagGroupOpen, tagSearch, TAG_LIST_ORDER_V, tagListOwnSorts, tagListPrefsMigrate,
     weekStart, isoWeek, weekFromKey, weekLabel, weekRange, WEEKS_MAX, weekSelect, reviewPeriod, reviewEntries, reviewGroups, reviewFileName,
     cancelTimes, isTestList, chipSelect, kpiTicks,
