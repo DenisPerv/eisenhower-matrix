@@ -11,6 +11,7 @@ TasksDashboard is an Eisenhower matrix task app: one HTML file (`TasksDashboard.
 | [testing-and-release.md](testing-and-release.md) | unit tests, the end-to-end runner, the selftests, branches and the release flow |
 | [api/README.md](api/README.md) and [api/openapi.yaml](api/openapi.yaml) | the read API: the weekly review report (`rpc/review_report`), tokens, curl examples, errors |
 | [deployment/](deployment/README.md) | the step-by-step runbook for a deploy or a rollback (version check, deploy, post-deploy check) |
+| [devices-page.md](devices-page.md) | the household devices page `/devices/` (HomeOS #203): what it shows, the `devicesStore` setting, example mode, switching it off, troubleshooting |
 | [access-requests.md](access-requests.md) | (access track) how a stranger signs in and asks for access on `/signin` and how an owner lets them in |
 | [privacy-inputs.md](privacy-inputs.md) | facts for the legal texts: per page the data collected, storage keys, cookies and caches, processors and regions, the contact; no legal wording |
 | [business/README.md](business/README.md) | the business notes behind the landing page: idea, who it is for, offer, sections, status |

@@ -54,9 +54,10 @@ test('signin.html has exactly one inline script, the config as its only external
   assert.ok(!/type\s*=\s*["']?password/i.test(HTML));
 });
 
-test('next: only /board/, /app/ and /harness/; anything else, another host included, is /board/', () => {
+test('next: only /board/, /app/, /harness/ and /devices/; anything else, another host included, is /board/', () => {
   const { safeNext, NEXT_PAGES } = load(ORIGIN + '/signin').ctx.TDSignin;
-  assert.deepEqual([...NEXT_PAGES], ['/board/', '/app/', '/harness/']);
+  assert.deepEqual([...NEXT_PAGES], ['/board/', '/app/', '/harness/', '/devices/']);
+  assert.equal(safeNext('/devices/'), '/devices/');
   assert.equal(safeNext('/harness/'), '/harness/');
   assert.equal(safeNext('/board/'), '/board/');
   assert.equal(safeNext('/app/'), '/app/');

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Home devices</title>
+<meta name="description" content="Household smart devices: current values by room or type, and their history over a day, week, month and year. Private, behind the household sign-in.">
+<link rel="stylesheet" href="devices.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the devices</a>
+<header class="top">
+  <h1 class="brand"><a href="#" id="home">Home devices</a></h1>
+  <div class="seg" role="group" aria-label="Group devices by" id="groupby">
+    <button type="button" data-by="room" aria-pressed="true">Room</button>
+    <button type="button" data-by="type" aria-pressed="false">Type</button>
+  </div>
+</header>
+<p class="banner" id="banner" hidden></p>
+<main id="main" tabindex="-1" aria-live="polite"><p class="state" id="state">Loading…</p></main>
+<div class="tip" id="tip" role="status" hidden></div>
+<script src="devices-data.js" defer></script>
+<script src="devices.js" defer></script>
+</body>
+</html>
