@@ -1619,7 +1619,7 @@ const linkSig = () => { const x = tsLinks(); return JSON.stringify([x.par, x.sub
 function descNow() { const raw = $('#t-desc').value; return raw !== TS.fn0 ? raw.replace(/\s+$/, '') : TS.notes0; }
 function notesNow() { const raw = descNow(), b = $('#t-ans'), a = TS && typeof TS.decAnswer === 'string' ? TS.decAnswer : b ? b.value.trim() : ''; return a ? C.setAnswer(raw, a) : raw; }
 /* ---- the Decision section's Delegate questions (web: openTask drawDec, sendDec) ---- */
-const dqAnswer = (Q, i) => Q.ownOpen[i] ? String(Q.own[i] || '').trim() : Q.ans[i] || '';
+const dqAnswer = (Q, i) => Q.ownOpen[i] ? String(Q.own[i] || '').trim() : Q.ans[i] || C.bareAnswer(Q.qs[i], Q.dec);
 const dqComplete = Q => Q.qs.every((x, i) => !!dqAnswer(Q, i));
 // one option per full-width row; the last row is always "<letter>) Own answer", which opens the text box in place
 function dqRows(Q, x, i) {
