@@ -93,27 +93,118 @@ test('energy: daily kWh bars; the counter reset of device 4 (2026-12-03 12:00) g
   assert.ok(year.bars.length >= 55, 'two months of example data as daily bars');
 });
 
-test('storeMode: unset -> example; set in the app project -> store, no code change; another project -> example with the reason', () => {
+test('storeMode: unset -> example; url without anonKey -> example with the reason; url + anonKey -> store with its own key', () => {
   const base = { supabaseUrl: 'https://x.supabase.co', publishableKey: 'pk' };
   assert.equal(DD.storeMode(base).mode, 'example');
-  const m = DD.storeMode({ ...base, devicesStore: { url: 'https://x.supabase.co/' } });
-  assert.deepEqual(m, { mode: 'store', url: 'https://x.supabase.co', key: 'pk', schema: 'public' });
-  const f = DD.storeMode({ ...base, devicesStore: { url: 'https://y.supabase.co' } });
-  assert.equal(f.mode, 'example'); assert.match(f.reason, /another Supabase project/);
+  const n = DD.storeMode({ ...base, devicesStore: { url: 'https://y.supabase.co' } });
+  assert.equal(n.mode, 'example'); assert.match(n.reason, /anonKey/);
+  const m = DD.storeMode({ ...base, devicesStore: { url: 'https://y.supabase.co/', anonKey: 'ak' } });
+  assert.deepEqual(m, { mode: 'store', url: 'https://y.supabase.co', key: 'ak', schema: 'public' });
 });
 
 test('loadStore: reads devices, readings and readings_hourly read-only and pages through them (mocked REST with the #205 shapes)', async () => {
   const seen = [];
-  const tables = { devices: EX.devices, readings: EX.readings.slice(0, 2500), readings_hourly: EX.readings_hourly.slice(0, 10) };
+  const tables = { devices: EX.devices, readings: EX.readings.slice(0, 2500), readings_hourly: EX.readings_hourly.slice(0, 10), automation_rules: [{ name: 'r' }], automation_runs: [], agent_heartbeat: [{ agent: 'a', seen_at: '2026-12-16T00:00:00Z' }] };
   const get = async (p) => {
     seen.push(p);
     const t = p.split('?')[0], q = new URLSearchParams(p.split('?')[1]);
+    if (!q.has('limit')) return tables[t];
     const lim = +q.get('limit'), off = +q.get('offset');
     return tables[t].slice(off, off + lim);
   };
   const d = await DD.loadStore(get, '2026-12-16T00:00:00.000Z');
   assert.equal(d.devices.length, 8); assert.equal(d.readings.length, 2500); assert.equal(d.readings_hourly.length, 10);
-  assert.ok(seen.every((p) => /^(devices|readings|readings_hourly)\?select=/.test(p)));
+  assert.ok(seen.every((p) => /^(devices|readings|readings_hourly|automation_rules|automation_runs|agent_heartbeat)\?select=/.test(p)));
+  assert.equal(d.rules.length, 1); assert.equal(d.heartbeat.length, 1); assert.deepEqual(d.runs, []);
   assert.ok(seen.some((p) => p.includes('offset=2000')));
   assert.equal(DD.latest(d.readings, 1).temperature_c != null, true);
+});
+
+// ---------- dashboard plan 2026-12-17: All time, automations, heartbeat, commands ----------
+const T = (iso) => Date.parse(iso);
+
+test('All time: starts at the day of the oldest hourly row, daily buckets, nothing dropped', () => {
+  const h = rows(EX.readings_hourly, 1, 'temperature_c');
+  const oldest = Math.min(...h.map((r) => Date.parse(r.hour)));
+  const s = ser(1, 'temperature_c', 'all');
+  assert.equal(s.kind, 'line'); assert.equal(s.step, 24 * H);
+  assert.equal(s.from, Math.floor(oldest / (24 * H)) * 24 * H);
+  const pts = s.segments.flat();
+  assert.ok(pts.length >= ser(1, 'temperature_c', 'year').segments.flat().length);
+  assert.ok(pts[0].t - s.from < 24 * H);
+  assert.equal(DD.allFrom([], [], 5 * 24 * H + 7), 5 * 24 * H);
+});
+
+test('days: daily, mon-fri, weekends, lists and wrapping ranges', () => {
+  assert.ok(DD.dayMatches('daily', 0));
+  assert.ok(DD.dayMatches('mon-fri', 3)); assert.ok(!DD.dayMatches('mon-fri', 6));
+  assert.ok(DD.dayMatches('weekends', 0)); assert.ok(DD.dayMatches('sat,sun', 6)); assert.ok(!DD.dayMatches('sat,sun', 1));
+  assert.ok(DD.dayMatches('fri-mon', 0)); assert.ok(!DD.dayMatches('fri-mon', 3));
+});
+
+test('next rule per device: Lisbon wall time, weekday rule skips the weekend, DST-safe, disabled rules ignored', () => {
+  const heater = { id: 7, name: 'Heater Max', source_device_id: 'abc', type: 'heater' };
+  const rules = [
+    { name: 'workday', at: '07:00', days: 'mon-fri', devices: ['Heater Max'], actions: [{ do: 'set', device: 'Heater Max', props: { mode: 'comfort' } }] },
+    { name: 'off', at: '06:00', days: 'daily', enabled: false, devices: ['Heater Max'], actions: [] },
+    { name: 'other', at: '05:00', days: 'daily', devices: ['Plug 4'], actions: [] },
+    { name: 'by id', at: '23:30', days: 'daily', devices: [], actions: [{ do: 'switch', device: 'abc', on: false }] }
+  ];
+  // Friday 2026-12-18 08:00 Lisbon (UTC in winter) -> the next is 'by id' at 23:30 today
+  let n = DD.nextRuleFor(rules, heater, T('2026-12-18T08:00:00Z'));
+  assert.equal(n.rule.name, 'by id'); assert.equal(n.at, T('2026-12-18T23:30:00Z'));
+  // Saturday 2026-12-19 23:45 -> 'by id' Sunday 23:30, the workday rule waits for Monday
+  n = DD.nextRuleFor(rules.slice(0, 1), heater, T('2026-12-19T23:45:00Z'));
+  assert.equal(n.at, T('2026-12-21T07:00:00Z'));
+  // summer: 07:00 Lisbon is 06:00 UTC
+  assert.equal(DD.nextRun(rules[0], T('2026-07-01T03:00:00Z')), T('2026-07-01T06:00:00Z'));
+  assert.equal(DD.nextRuleFor(rules, { id: 9, name: 'Lamp' }, T('2026-12-18T08:00:00Z')), null);
+  assert.equal(DD.actionText(rules[0].actions[0]), 'Heater Max → mode comfort');
+  assert.equal(DD.actionText({ do: 'switch', device: 'Plug 4', on: true }), 'Plug 4 → on');
+});
+
+test('today timeline: done / failed / scheduled / not reported, runs of other days ignored', () => {
+  const now = T('2026-12-17T12:00:00Z');   // Thursday
+  const rules = [
+    { name: 'a', at: '07:00', days: 'daily', actions: [] }, { name: 'b', at: '08:00', days: 'mon-fri', actions: [] },
+    { name: 'c', at: '09:00', days: 'daily', actions: [] }, { name: 'd', at: '18:00', days: 'daily', actions: [] },
+    { name: 'w', at: '10:00', days: 'weekends', actions: [] }, { name: 'x', at: '11:00', days: 'daily', enabled: false, actions: [] }
+  ];
+  const runs = [
+    { rule: 'a', started_at: '2026-12-17T07:00:02Z', ok: true }, { rule: 'b', started_at: '2026-12-17T08:00:01Z', ok: false, error: 'timeout' },
+    { rule: 'c', started_at: '2026-12-16T09:00:00Z', ok: true }
+  ];
+  const tl = DD.todayTimeline(rules, runs, now);
+  assert.deepEqual(tl.map((i) => i.rule.name + ':' + i.state), ['a:done', 'b:failed', 'c:not reported', 'd:scheduled']);
+  assert.deepEqual(DD.todayTimeline(rules, [], now).map((i) => i.state), ['not reported', 'not reported', 'not reported', 'scheduled']);
+});
+
+test('heartbeat: online within 60 s, offline after, never seen', () => {
+  const now = T('2026-12-17T12:00:00Z');
+  assert.deepEqual(DD.heartbeatState([{ seen_at: '2026-12-17T11:59:30Z' }], now), { online: true, seen: T('2026-12-17T11:59:30Z') });
+  assert.equal(DD.heartbeatState([{ seen_at: '2026-12-17T11:58:59Z' }, { seen_at: '2026-12-17T11:50:00Z' }], now).online, false);
+  assert.deepEqual(DD.heartbeatState([], now), { online: false, seen: null });
+});
+
+test('command validation: the allow-list of R7 (plug on/off; heater mode from the set, target 5-35 step 0.5)', () => {
+  const plug = { id: 4, type: 'plug_metering' }, heater = { id: 7, type: 'heater' }, sensor = { id: 2, type: 'sensor' };
+  assert.equal(DD.validateCommand(plug, 'switch', true), null);
+  assert.match(DD.validateCommand(plug, 'switch', 'on'), /true or false/);
+  assert.match(DD.validateCommand(heater, 'switch', true), /power socket/);
+  assert.match(DD.validateCommand(plug, 'set_temp', 20), /heater/);
+  assert.equal(DD.validateCommand(heater, 'set_mode', 'comfort'), null);
+  assert.match(DD.validateCommand(heater, 'set_mode', 'turbo'), /mode/);
+  for (const ok of [5, 20.5, 35]) assert.equal(DD.validateCommand(heater, 'set_temp', ok), null);
+  for (const bad of [4.5, 35.5, 20.3, NaN, '20']) assert.match(DD.validateCommand(heater, 'set_temp', bad), /5-35/);
+  assert.match(DD.validateCommand(sensor, 'set_mode', 'eco'), /heater/);
+  assert.match(DD.validateCommand(null, 'switch', true), /unknown device/);
+  assert.equal(DD.commandFinal('pending'), false); assert.equal(DD.commandFinal('expired'), true);
+});
+
+test('heat map: 30 Lisbon days x 24 hours of the hourly means, min and max', () => {
+  const hm = DD.heatmap(rows(EX.readings_hourly, 1, 'temperature_c'), rows(EX.readings, 1, 'temperature_c'), 30, NOW);
+  assert.equal(hm.days.length, 30);
+  assert.ok(Object.keys(hm.cells).length > 24 * 20);
+  assert.ok(hm.min < hm.max);
+  Object.keys(hm.cells).forEach((k) => { const [d, h] = k.split('|').map(Number); assert.ok(hm.days.includes(d) && h >= 0 && h < 24); });
 });

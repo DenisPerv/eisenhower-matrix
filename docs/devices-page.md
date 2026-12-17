@@ -1,53 +1,60 @@
 # Devices page (`/devices/`)
 
-A private page on the app host that shows every household smart device and its measurements over a long time (HomeOS #203). It reads the store that the HomeOS devices collector writes (`HomeOS-VoiceSatellites/DevicesCollector`, schema `sql/001_devices_store.sql`: tables `devices`, `readings`, `readings_hourly`). Read only: no device control.
+A private page on the app host that shows every household smart device, its measurements over a long time, the voice server's automations (view only) and lets a household person switch a socket or set a heater (HomeOS #203; devices dashboard plan 2026-12-17). It reads the homeos-devices Supabase project that the HomeOS devices collector and agent write (`HomeOS-VoiceSatellites/DevicesCollector`, schema `sql/001_devices_store.sql` and `sql/002_dashboard.sql`).
 
 ## What it shows
 
 | View | Content |
 |---|---|
-| Overview (`/devices/`, `#by=room` or `#by=type`) | one card per device, grouped by room (default) or by device type; current values with units and "Last seen"; a device silent for more than 3x its `interval_s` is greyed with "Offline · last seen <time>" and shows no current value. No charts here (decision note rule 1). The choice is kept in the address and in `localStorage td.devices.by` |
-| Device (`#device=<id>&range=day|week|month|year`) | one chart per value the device measures. Day: raw readings. Week: hourly buckets; Month: 6-hour buckets; Year: daily buckets - each with an average line and a lowest-to-highest band. A gap (no reading for more than 2x the normal step, or a missing bucket) is a break in the line, never zero and never joined. Energy (`energy_kwh`, a counter) is shown as kWh per hour (Day) or per day (others) from the counter's increases; a fall is a counter reset and never gives a negative or a spike. Hover shows the value; "Show as table" lists them |
+| Devices tab (`/devices/`, `#by=room` or `#by=type`) | one card per device, grouped by room (default) or type; current values, a 24 h sparkline, "Last seen"; a heater shows "now X °C · target Y °C"; a device silent for more than 3x its `interval_s` is greyed "Offline · last seen <time>". Choice kept in the address and `localStorage td.devices.by` |
+| Statistics tab (`#tab=stats&sby=type|room&key=&metric=&range=`) | by type: one chart with a line per room for one value; by room: a line per device; ranges Week/Month/Year/All time. Below: a heat map hour × day (last 30 Lisbon days) of the temperature of a heater or sensor in the group |
+| Automations tab (`#tab=automations`) | **view only**, a permanent banner "View only. Schedules are changed on the voice server (config.toml)". Today's timeline from `automation_rules` + `automation_runs` (done / failed / scheduled / run not reported), a table of all rules with links to their devices and the last run; "Runs not reported yet" when the voice server wrote none. No input, toggle or edit button |
+| Device (`#device=<id>&range=day|week|month|year|all`) | one chart per value. Day: raw readings; Week: hourly; Month: 6-hour; Year: daily buckets; All time: daily buckets of `readings_hourly` from the oldest row. Average line plus lowest-to-highest band; gaps are breaks. Energy as kWh per hour/day from counter increases. Heaters: the target (`target_c`) is a dashed line on the temperature chart. Triangles under the axis mark automation runs that touch the device (red when failed). Block "Automations for this device" with the next run of each rule |
+| Control (device page only; heaters and sockets) | socket: Switch on / Switch off; heater: mode (standby, antifrost, eco, comfort, auto, on) and target 5-35 °C in steps of 0.5. A confirm, then an insert into `device_commands`, then its status every 2 s: pending → running → done / failed / expired / refused (stops after 2.5 min). Shows "The next automation for this device: <rule> at <time> may change this". When `agent_heartbeat` is older than 60 s: "Agent offline since <time> - commands wait and expire after 2 min". The page checks the allow-list before sending (`validateCommand`), the table's CHECK and the agent check it again (R7) |
 
-Times are shown in Europe/Lisbon. Version 1 leaves out device control, a wall-tablet view, alerts and special dashboards (`references/SmartHome/devices-dashboard-decision.md` in HomeOS, "Update 2026-12-16").
+Times are shown in Europe/Lisbon. Out of scope: a wall-tablet view, alerts, editing automations.
 
 ## Files
 
 | File | What |
 |---|---|
 | `devices/index.html` | the page; no inline script; loads `devices-data.js` then `devices.js` |
-| `devices/devices-data.js` | the pure rules (grouping, offline, series, gaps, energy, store mode, REST reads); tested by `test/devices-data.test.js` |
-| `devices/devices.js` | sign-in, loading, rendering (own SVG charts, no library) |
+| `devices/devices-data.js` | the pure rules (grouping, offline, series, gaps, energy, All time, store mode, REST reads, rule days and next run, today's timeline, heartbeat, command allow-list, heat map); tested by `test/devices-data.test.js` |
+| `devices/devices.js` | Google sign-in to homeos-devices, loading, tabs, control, rendering (own SVG charts, no library) |
 | `devices/devices.css` | light and dark tokens |
 | `devices/example/example.json` | made-up example data (#205's files in compact form, ~0.8 MB), rebuilt by `node tools/devices-example.mjs <DevicesCollector/example folder>` |
 
 ## Privacy and sign-in
 
-The page uses the board's session (`td.auth`), like `/harness/`. Signed out on the hosted app it goes to `/signin?next=/devices/` and renders nothing (`signin.html` allows `/devices/` as `next`); on localhost it says to sign in on the board first. Sensor data can show when nobody is home, so the page is never published anywhere else. Its CSP (`docs/deployment/2-deploy.md`): scripts and styles from this origin only, `connect-src 'self'` (the example file) and the Supabase URL.
+The page has its **own** session for homeos-devices, not the board's: **Sign in with Google** goes to `<store>/auth/v1/authorize?provider=google&redirect_to=<this page>`; Supabase returns the tokens in the address fragment, the page removes them from the address and keeps them in `localStorage td.devices.auth` (access token, refresh token, expiry, email) and refreshes them a minute before they expire (Web Lock `td.devices.refresh`). Google only, no password field. Then `rpc/is_person`: false (a Google account not in `allowed_people`) shows "No access for <email>" and nothing else. "Sign out" in the header clears the key. The store must allow the page's address as a redirect (Supabase Auth URL configuration: `https://<app host>/devices/**`, `http://localhost:8788/devices/**`).
+
+Sensor data can show when nobody is home, so the page is never published anywhere else. Its CSP (`docs/deployment/2-deploy.md`, built by HomeOS `scripts/tasksdb/deploy-pages.js`): scripts and styles from this origin only, `connect-src 'self'` (the example file), the board's Supabase URL and the devices store's origin.
 
 ## The setting `devicesStore`
 
 In `config/tasksdashboard.config.js`:
 
 ```js
-devicesStore: { url: "https://<project-ref>.supabase.co", schema: "public" },
+devicesStore: { url: "https://<project-ref>.supabase.co", anonKey: "<the store's public anon key>", schema: "public" },
 ```
 
-- **Unset** (today): the page shows the example data with the banner "Example data - not your devices" on every view.
-- **Set to the app's own Supabase project** (`url` equal to `supabaseUrl`): the page reads `devices`, the last 30 days of `readings` and the last year of `readings_hourly` with the signed-in person's token; RLS (`readers` table of the store schema) decides what they see. The banner is gone; no code change.
-- **Set to another Supabase project**: the board's session does not reach it, so the page stays on example data and the banner says why. Cross-project sign-in is not built.
-
-`deploy-pages.js` refuses any other key inside `devicesStore` (no key or secret goes in the config).
+- **Unset, or no `anonKey`**: example data with the banner "Example data - not your devices" on every view; control is off.
+- **Set**: every view reads the store (`devices`, 30 days of `readings`, a year of `readings_hourly`, `automation_rules`, 32 days of `automation_runs`, `agent_heartbeat`); RLS (`is_person()`) decides what a person sees; a person may only insert a pending command.
+- `deploy-pages.js` accepts only `url`, `anonKey` and `schema`, and `anonKey` only as a JWT whose role is `anon` (a service or secret key is refused). The anon key is public; RLS is what protects the data.
 
 ## Switch off
 
-Delete the `devices/` folder from the release (the deploy ships the page only when `devices/index.html` exists), or remove `devicesStore` to go back to example data.
+Delete the `devices/` folder from the release (the deploy ships the page only when `devices/index.html` exists), or remove `devicesStore` to go back to example data (control goes off with it).
 
 ## Troubleshooting
 
 | Symptom | Cause |
 |---|---|
-| "Not signed in…" on localhost | sign in on `/board/` in the same browser, reload |
-| Banner stays after setting the store | `url` differs from `supabaseUrl` (another project), or the deployed config is old |
-| "the store answered HTTP 401/403" | the signed-in person is not in the store's `readers` table |
+| "Sign in with Google" comes back to the same screen | the page address is not in the store's allowed redirects, or the Google provider is off in homeos-devices |
+| "No access for <email>" | that email is not in `allowed_people` (seeded live by a person) |
+| Control: "Agent offline since …" | the devices agent is not running; commands expire after 2 min |
+| A command ends "refused" | the agent's allow-list said no (unknown device, value out of range) |
+| Automations empty or "run not reported" | the voice server has not written its rules or runs to the store |
+| Banner stays after setting the store | `anonKey` missing, or the deployed config is old |
+| "the store answered HTTP 401/403" | the session expired and could not be refreshed: sign out and in again |
 | A device always offline | `interval_s` too small for how often the collector writes, or the collector is stopped |
