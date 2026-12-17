@@ -9,6 +9,8 @@
   var ROOM_LABEL = { living: 'Living room', bedroom: 'Bedroom', kitchen: 'Kitchen', max: "Max's room", curly: "Curly's room" };
   var METRIC = {
     temperature_c: { label: 'Temperature', unit: '°C', digits: 1 },
+    setpoint_c: { label: 'Target', unit: '°C', digits: 1 },
+    valve_pct: { label: 'Valve', unit: '%', digits: 0 },
     target_c: { label: 'Target', unit: '°C', digits: 1 },
     target_temp_c: { label: 'Target', unit: '°C', digits: 1 },
     humidity_pct: { label: 'Humidity', unit: '%', digits: 0 },
@@ -23,7 +25,7 @@
     battery_pct: { label: 'Battery', unit: '%', digits: 0 }
   };
   var RANGES = { day: { ms: D, bucket: 0 }, week: { ms: 7 * D, bucket: H }, month: { ms: 30 * D, bucket: 6 * H }, year: { ms: 365 * D, bucket: D }, all: { ms: Infinity, bucket: D } };
-  var TARGET_METRICS = ['target_c', 'target_temp_c', 'temp_set_c'];
+  var TARGET_METRICS = ['setpoint_c', 'target_c', 'target_temp_c', 'temp_set_c'];
   var OFFLINE_FACTOR = 3;
 
   function title(s) { s = String(s || '').replace(/_/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); }
