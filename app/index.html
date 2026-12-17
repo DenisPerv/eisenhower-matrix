@@ -1812,7 +1812,7 @@ $('#task-form').addEventListener('submit', async e => {
       if (!other) return;
     }
   }
-  const id = TS.id; if (await saveTask()) { openTask(id, true); renderAll(); toast('Saved.'); } });
+  const id = TS.id; if (await saveTask()) { if (D.prefs.saveCloses) { resetPicker('t'); TS = null; closeDlg('dlg-task'); } else openTask(id, true); renderAll(); toast('Saved.'); } }); // prefs.saveCloses (Card layout): Save closes the task
 /* unsaved changes: a bar, not a modal; "... and go" on a switch, "... and close" on X, swipe down, backdrop or Esc */
 let askRes = null;
 function hideAsk() { $('#task-ask').hidden = true; $('#task-foot').hidden = false; askRes = null; }
@@ -2837,6 +2837,9 @@ const PAGES = {
       <h3 class="flabel" style="margin:16px 0 6px 4px">A card shows</h3>
       <ul class="rows">${C.CARD_FIELDS.map(k => `<li><label class="rowb switch" style="padding:0 14px">${names[k]}<input type="checkbox" data-cl="${k}"${CL[k] ? ' checked' : ''}></label></li>`).join('')}</ul>
       <fieldset class="setting" style="margin-top:16px"><legend class="flabel">Tags</legend><div class="radios">${radio('cl-tags', 'all', 'All tags', CL.tags === 'all')}${radio('cl-tags', 'lists', 'Only from these tag lists', CL.tags === 'lists')}<div class="cl-lists">${tls.map(l => `<label class="cbrow"><input type="checkbox" data-cltl="${l.id}"${CL.tagLists.includes(l.id) ? ' checked' : ''}${CL.tags === 'lists' ? '' : ' disabled'}><span>${esc(l.name)}${l.owner_id !== me().id ? `, ${esc(D.names[l.owner_id] || '')}` : ''}</span></label>`).join('') || '<p class="src">No tag lists yet.</p>'}</div>${radio('cl-tags', 'off', 'No tags', CL.tags === 'off')}</div></fieldset>
+      <h3 class="flabel" style="margin:16px 0 6px 4px">Save button</h3>
+      <ul class="rows"><li><label class="rowb switch" style="padding:0 14px">Save closes the task<input type="checkbox" id="cl-save-closes"${D.prefs.saveCloses ? ' checked' : ''} aria-describedby="cl-save-closes-h"></label></li></ul>
+      <p class="src" id="cl-save-closes-h">On: Save stores the task and closes it. Off: Save stores the task and keeps it open.</p>
       <p class="src" id="cl-task-note">The task window layout is edited on the board.</p>
       <button class="btn block" data-act="cl-reset">Reset</button>`;
     drawPreview();
@@ -2844,6 +2847,7 @@ const PAGES = {
       const x = e.target, L0 = JSON.parse(JSON.stringify(D.cardLayout));
       if (x.dataset.cl === 'group') { const on = x.checked; x.checked = !on; const nt = C.groupingNotice(on); if (!(await confirmDlg({ title: nt.title, body: nt.text, yes: 'Apply', no: 'Cancel' }))) { x.focus(); return; } x.checked = on; L0.group = on; toast(on ? 'Tasks Grouping is on.' : 'Tasks Grouping is off.'); x.focus(); }
       else if (x.dataset.cl) L0[x.dataset.cl] = x.checked;
+      else if (x.id === 'cl-save-closes') { D.setPrefs({ saveCloses: x.checked }); toast(x.checked ? 'Save closes the task.' : 'Save keeps the task open.'); return; }
       else if (x.name === 'cl-mode') { S.flip.clear(); D.setPrefs({ cards: { mode: x.value, flipped: [] } }); drawPreview(); renderBoard(); return; }
       else if (x.id === 'cl-short') { const n = Math.round(+x.value); L0.autoCollapse = Number.isInteger(n) && n >= 0 && n <= 5000 ? n : C.CARD_LAYOUT_DEFAULTS.autoCollapse; x.value = L0.autoCollapse; }
       else if (x.name === 'cl-tags') { L0.tags = x.value; el.querySelectorAll('[data-cltl]').forEach(c => { c.disabled = x.value !== 'lists'; }); }

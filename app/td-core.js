@@ -635,7 +635,7 @@
   // the Lists filter (2026-12-13): keys = list ids ticked; nothing ticked = no filter; it applies only while the board shows All lists (view 'all')
   const listFilterHit = (list, keys, view) => view !== 'all' || !keys || !keys.length || keys.includes(list);
   const PREFS_DEFAULTS = { version: 2, theme: 'auto', view: 'matrix', list: 'all', listOrder: [], tagOrder: [], axes: { fx: 0.5, fy: 0.5 }, menuCollapsed: [], cards: { mode: 'collapsed', flipped: [] }, settings: SETTINGS_DEFAULTS,
-    cardLayout: CARD_LAYOUT_DEFAULTS, welcomeSeen: false, welcomeVersion: 0, tagListOrder: [], tagListOrderV: 0, tagListFavs: [], taskSwitcher: 'standard', filters: FILTERS_DEFAULTS, filterBar: null, filterBarV: 0, listBar: null, searchRow: 'expanded' };
+    cardLayout: CARD_LAYOUT_DEFAULTS, welcomeSeen: false, welcomeVersion: 0, tagListOrder: [], tagListOrderV: 0, tagListFavs: [], taskSwitcher: 'standard', saveCloses: false, filters: FILTERS_DEFAULTS, filterBar: null, filterBarV: 0, listBar: null, searchRow: 'expanded' };
   // the welcome shows while welcomeVersion < WELCOME_VERSION (2: two panels; 3: one card with the Urgency and Card layout forms, 2026-10-29); closing it sets
   // WELCOME_VERSION. welcomeSeen stays for clients that only know it
   const WELCOME_VERSION = 3;
@@ -671,6 +671,8 @@
     if (typeof raw.welcomeSeen === 'boolean') p.welcomeSeen = raw.welcomeSeen;
     if (Number.isInteger(raw.welcomeVersion) && raw.welcomeVersion >= 0 && raw.welcomeVersion <= 1000) p.welcomeVersion = raw.welcomeVersion;
     if (TASK_SWITCHERS.includes(raw.taskSwitcher)) p.taskSwitcher = raw.taskSwitcher;
+    // Save on an open task closes it (Card layout, Options; Anastasiia, 2026-12-17, homeos-tasks#210); off = Save keeps it open
+    if (typeof raw.saveCloses === 'boolean') p.saveCloses = raw.saveCloses;
     const tls = known && known.tagListIds ? new Set(known.tagListIds) : null, tlOk = x => typeof x === 'string' && (!tls || tls.has(x));
     // ids of tag lists that no longer exist are dropped; archived and hidden ones are known (the caller passes every tag list it can
     // see) and keep their place

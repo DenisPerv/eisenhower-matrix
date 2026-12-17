@@ -1596,6 +1596,32 @@ async function gCard() {
   const clBack = await T.ev(`(()=>{const d=document.querySelector('dialog[open]');return {creator:d.querySelector('[data-cl=creator]').checked,auto:Number(d.querySelector('#cl-auto').value)}})()`);
   check(G, 'Card layout (board): after a reload the window shows the saved values', clBack.creator === want.creator && clBack.auto === want.autoCollapse, JSON.stringify(clBack));
   await closeDialogs(T);
+  // Save closes the task (prefs.saveCloses, Card layout Options; homeos-tasks#210): on closes after a save, off keeps it open,
+  // a failed save never closes; the person's value is put back at the end
+  const sc0 = (await prefsOf()).saveCloses === true;
+  await T.click('#profile'); await T.click('[data-menu=cardlayout]'); await T.wait('!!document.getElementById("cl-save")');
+  const scUi = await T.ev(`(()=>{const d=document.querySelector('dialog[open]');const c=d.querySelector('#cl-p-opts [data-save-closes]');if(!c)return {box:false};const h=c.closest('fieldset').textContent;c.checked=true;c.dispatchEvent(new Event('change',{bubbles:true}));d.querySelector('#cl-save').click();return {box:true,hint:h.includes('Save stores the task and closes it')}})()`);
+  check(G, 'Save closes the task (board): the switch and its one-line description are on Card layout → Options', scUi.box && scUi.hint, JSON.stringify(scUi));
+  check(G, 'Save closes the task (board): ticking it stores prefs.saveCloses true', !!(await until(async () => (await prefsOf()).saveCloses === true)));
+  await T.reload(); await T.ready(); await pick(T, ST.id);
+  await T.click('#profile'); await T.click('[data-menu=cardlayout]'); await T.wait('!!document.getElementById("cl-save")');
+  check(G, 'Save closes the task (board): after a reload the switch is still on', await T.ev(`document.querySelector('dialog[open] [data-save-closes]').checked===true`));
+  await closeDialogs(T);
+  const scSave = async (due, emptyTitle) => {
+    await T.wait('!!document.querySelector(\'[data-card="' + rich.id + '"]\')', 8000);
+    await T.click('[data-card="' + rich.id + '"]'); await T.wait('!!document.querySelector("' + W + ' #fs")', 8000); await sleep(300);
+    await T.ev(`(()=>{const d=document.querySelector('${W}');const f=d.querySelector('#fd');f.value='${due}';f.dispatchEvent(new Event('input',{bubbles:true}));${emptyTitle ? "d.querySelector('#ft').textContent='';" : ''}d.querySelector('#fs').click();return true})()`);
+    await sleep(1500);
+    return T.has(W + ' #fs');
+  };
+  check(G, 'Save closes the task (board): on, a failed save (empty title) keeps the task open', await scSave('2030-02-03T10:00', true));
+  await closeDialogs(T); await T.reload(); await T.ready(); await pick(T, ST.id);
+  check(G, 'Save closes the task (board): on, Save stores the task and closes the window', !(await scSave('2030-02-04T10:00')) && !!(await until(async () => { const x = await item(rich.id); return x && x.due_at && x.due_at.startsWith('2030-02-04'); })));
+  { const p0 = await prefsOf(); await MK.rest('PATCH', 'preferences?profile_id=eq.' + MK.uid + '&app=eq.tasksdashboard', { prefs: Object.assign({}, p0, { saveCloses: false }) }); }
+  await T.reload(); await T.ready(); await pick(T, ST.id);
+  check(G, 'Save closes the task (board): off, Save stores the task and keeps it open', await scSave('2030-02-05T10:00'));
+  await closeDialogs(T);
+  { const p0 = await prefsOf(); await MK.rest('PATCH', 'preferences?profile_id=eq.' + MK.uid + '&app=eq.tasksdashboard', { prefs: Object.assign({}, p0, { saveCloses: sc0 }) }); }
   await closeDialogs(T); await T.close().catch(() => {});
   // the phone app
   const P = await tab(B, await ctx(B), { width: 375, height: 812 });

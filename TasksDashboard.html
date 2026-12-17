@@ -2297,7 +2297,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   // the Lists filter (2026-12-13): keys = list ids ticked; nothing ticked = no filter; it applies only while the board shows All lists (view 'all')
   const listFilterHit = (list, keys, view) => view !== 'all' || !keys || !keys.length || keys.includes(list);
   const PREFS_DEFAULTS = { version: 2, theme: 'auto', view: 'matrix', list: 'all', listOrder: [], tagOrder: [], axes: { fx: 0.5, fy: 0.5 }, menuCollapsed: [], cards: { mode: 'collapsed', flipped: [] }, settings: SETTINGS_DEFAULTS,
-    cardLayout: CARD_LAYOUT_DEFAULTS, welcomeSeen: false, welcomeVersion: 0, tagListOrder: [], tagListOrderV: 0, tagListFavs: [], taskSwitcher: 'standard', filters: FILTERS_DEFAULTS, filterBar: null, filterBarV: 0, listBar: null, searchRow: 'expanded' };
+    cardLayout: CARD_LAYOUT_DEFAULTS, welcomeSeen: false, welcomeVersion: 0, tagListOrder: [], tagListOrderV: 0, tagListFavs: [], taskSwitcher: 'standard', saveCloses: false, filters: FILTERS_DEFAULTS, filterBar: null, filterBarV: 0, listBar: null, searchRow: 'expanded' };
   // the welcome shows while welcomeVersion < WELCOME_VERSION (2: two panels; 3: one card with the Urgency and Card layout forms, 2026-10-29); closing it sets
   // WELCOME_VERSION. welcomeSeen stays for clients that only know it
   const WELCOME_VERSION = 3;
@@ -2333,6 +2333,8 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     if (typeof raw.welcomeSeen === 'boolean') p.welcomeSeen = raw.welcomeSeen;
     if (Number.isInteger(raw.welcomeVersion) && raw.welcomeVersion >= 0 && raw.welcomeVersion <= 1000) p.welcomeVersion = raw.welcomeVersion;
     if (TASK_SWITCHERS.includes(raw.taskSwitcher)) p.taskSwitcher = raw.taskSwitcher;
+    // Save on an open task closes it (Card layout, Options; Anastasiia, 2026-12-17, homeos-tasks#210); off = Save keeps it open
+    if (typeof raw.saveCloses === 'boolean') p.saveCloses = raw.saveCloses;
     const tls = known && known.tagListIds ? new Set(known.tagListIds) : null, tlOk = x => typeof x === 'string' && (!tls || tls.has(x));
     // ids of tag lists that no longer exist are dropped; archived and hidden ones are known (the caller passes every tag list it can
     // see) and keep their place
@@ -4504,6 +4506,7 @@ async function poll(meta) {
 // ---- preferences v2: one row per person (preferences, app tasksdashboard), upserted 1 s after a change when they differ ----
 let themePref = 'auto', lastWritten = null, prefsTimer = 0;
 let cardLayout = C.readCardLayout(null), welcomeSeen = false, welcomeVersion = 0; // round 3: Card layout and the first-login welcome
+let saveCloses = false; // Save closes the open task (prefs.saveCloses, Card layout Options)
 let taskSwitcher = 'standard'; // how the task window moves between tasks (Card layout; the deck reads it when it opens)
 function applyTheme() {
   st.theme = (themePref === 'auto' ? matchMedia('(prefers-color-scheme: dark)').matches : themePref === 'dark') ? 1 : 0;
@@ -4514,7 +4517,7 @@ const collectPrefs = () => ({
   version: 2, theme: themePref, view: st.view, list: st.list, listOrder: LISTS.slice(), tagOrder: tagOrder.slice(),
   axes: window.tdAxes && window.tdAxes.get ? window.tdAxes.get() : { fx: 0.5, fy: 0.5 },
   menuCollapsed: QS.filter(q => st.collapsed.has(q)), cards: { mode: st.cardMode, flipped: [...st.flip] }, settings: Object.assign({}, settings),
-  cardLayout: JSON.parse(JSON.stringify(cardLayout)), welcomeSeen, welcomeVersion, tagListOrder: tagListOrder.slice(), tagListOrderV, tagListFavs: tagListFavs.slice(), taskSwitcher,
+  cardLayout: JSON.parse(JSON.stringify(cardLayout)), welcomeSeen, welcomeVersion, tagListOrder: tagListOrder.slice(), tagListOrderV, tagListFavs: tagListFavs.slice(), taskSwitcher, saveCloses,
   filters: { mine: st.mine, due: st.due, from: st.dueFrom, to: st.dueTo, tags: [...st.tags], cats: [...st.cats], lists: [...st.lists], low: st.lowc }, filterBar: st.bar ? st.bar.slice() : null, filterBarV: C.FILTER_BAR_V,
   listBar: LB ? JSON.parse(JSON.stringify(LB)) : null, searchRow,
 });
@@ -4535,7 +4538,7 @@ function applyPrefs(p) {
   st.cardMode = p.cards.mode;
   st.flip = new Set(p.cards.flipped);
   settings = C.readSettings(p.settings);
-  cardLayout = p.cardLayout; welcomeSeen = p.welcomeSeen; welcomeVersion = p.welcomeVersion; taskSwitcher = p.taskSwitcher;
+  cardLayout = p.cardLayout; welcomeSeen = p.welcomeSeen; welcomeVersion = p.welcomeVersion; taskSwitcher = p.taskSwitcher; saveCloses = p.saveCloses;
   Object.assign(st, { mine: p.filters.mine, due: p.filters.due, dueFrom: p.filters.from, dueTo: p.filters.to, lowc: p.filters.low, tags: new Set(p.filters.tags), cats: new Set(p.filters.cats), lists: new Set(p.filters.lists), bar: C.migrateFilterBar(p.filterBar, p.filterBarV) });
   if (window.tdAxes && window.tdAxes.set) window.tdAxes.set(p.axes.fx, p.axes.fy);
 }
@@ -6083,7 +6086,7 @@ function openTask(id, quad, opts) {
     const then = stay => {
       if (stay) return; // a conflict: openTask already filled the window again with my text and the notice
       if (go === 'prev' || go === 'next' || go === 'jump') leaveNow(go, afterTo);
-      else if (!t) deck.dlg.close();
+      else if (!t || saveCloses) deck.dlg.close(); // prefs.saveCloses: a plain Save closes the window (a conflict returned above)
       else deck.swap(() => openTask(t.id, null), 0);
     };
     e.preventDefault();
@@ -6474,6 +6477,8 @@ function cardLayoutFields(p) {
   const lists = C.cardLayoutTagLists(TAG_LISTS, me && me.id); // edit window, item 4: archived tag lists are not offered
   return '<fieldset class="s-switch cl-inline"><legend>Moving between tasks</legend>' + clRadio('s-switch', 'standard', 'Standard', taskSwitcher === 'standard') + clRadio('s-switch', 'coverflow', 'Coverflow carousel', taskSwitcher === 'coverflow') +
     '<p class="s-hint">How the task window shows the previous and next task. Applies the next time a task opens.</p></fieldset>' +
+    '<fieldset class="s-saveclose"><legend>Save button</legend><label class="cb"><input type="checkbox" data-save-closes' + (saveCloses ? ' checked' : '') + '> Save closes the task</label>' +
+    '<p class="s-hint">On: Save stores the task and closes it. Off: Save stores the task and keeps it open.</p></fieldset>' +
     '<fieldset class="cl-mode cl-inline"><legend>Cards open</legend>' + clRadio('cl-mode', 'collapsed', 'Collapsed', st.cardMode === 'collapsed') + clRadio('cl-mode', 'expanded', 'Expanded', st.cardMode === 'expanded') + '</fieldset>' +
     '<label>Shorten descriptions longer than, characters<input id="' + p + 'cl-auto" data-cl-auto type="number" min="0" max="5000" value="' + L.autoCollapse + '" aria-describedby="' + p + 'cl-auto-h"></label>' +
     '<p class="s-hint" id="' + p + 'cl-auto-h">An open card shows this many characters of the description, then Show more. 0 shows the whole description; default ' + D.autoCollapse + '.</p>' +
@@ -6502,7 +6507,7 @@ function wireCardLayout(root) {
     const was = grp.checked;
     C.CARD_FIELDS.forEach(k => { q('[data-cl="' + k + '"]').checked = D[k]; });
     if (grp.checked !== was) askGrouping(was);
-    q('[data-cl-auto]').value = D.autoCollapse; q('input[name=s-switch][value=standard]').checked = true; q('input[name=cl-tags][value=all]').checked = true; q('input[name=cl-mode][value=collapsed]').checked = true; syncLists();
+    q('[data-cl-auto]').value = D.autoCollapse; q('input[name=s-switch][value=standard]').checked = true; q('[data-save-closes]').checked = false; q('input[name=cl-tags][value=all]').checked = true; q('input[name=cl-mode][value=collapsed]').checked = true; syncLists();
   };
 }
 function readCardLayoutForm(root) {
@@ -6511,13 +6516,14 @@ function readCardLayoutForm(root) {
   C.CARD_FIELDS.forEach(k => { raw[k] = q('[data-cl="' + k + '"]').checked; });
   const n = Number(q('[data-cl-auto]').value); raw.autoCollapse = Number.isInteger(n) && n >= 0 && n <= 5000 ? n : D.autoCollapse;
   const sw = q('input[name=s-switch]:checked');
-  return { layout: C.readCardLayout(raw, Object.keys(TAG_LISTS)), mode: q('input[name=cl-mode]:checked').value, switcher: sw && C.TASK_SWITCHERS.includes(sw.value) ? sw.value : taskSwitcher };
+  return { layout: C.readCardLayout(raw, Object.keys(TAG_LISTS)), mode: q('input[name=cl-mode]:checked').value, switcher: sw && C.TASK_SWITCHERS.includes(sw.value) ? sw.value : taskSwitcher, saveCloses: !!q('[data-save-closes]').checked };
 }
 // prefs.cardLayout, cards.mode and prefs.taskSwitcher; the caller's render() saves the preferences
 function applyCardLayout(v) {
   cardLayout = v.layout;
   if (v.mode !== st.cardMode) { st.cardMode = v.mode; st.flip.clear(); }
   if (v.switcher !== taskSwitcher) { taskSwitcher = v.switcher; savePrefsSoon(); }
+  if (v.saveCloses !== saveCloses) { saveCloses = v.saveCloses; savePrefsSoon(); }
 }
 
 // settings are saved per person in the preferences row; display name and time zone are the profile's own columns
