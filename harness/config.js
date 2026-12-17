@@ -441,7 +441,8 @@
   window.renderConfigPage = function (U) {
     el = U.el; $ = U.$; panelHead = U.panelHead; panelBody = U.panelBody; openPanel = U.openPanel; getJson = U.getJson; postJson = U.postJson; renderLimits = U.renderLimits; restoreSize = U.restoreSize; markSel = U.markSel; setLit = U.setLit; state = U.state; PO = U.PO; canDo = U.canDo;
     if (typeof restoreSize === 'function') restoreSize(); state.sel = null; if (typeof markSel === 'function') markSel(); state.stageHi = null; if (typeof setLit === 'function') setLit();
-    var head = panelHead('Configurations', 'How much agents may do, what they may spend and how this device runs them.'); var b = panelBody(); b.classList.add('cfg');
+    var od = window.HarnessTransport && window.HarnessTransport.opened ? window.HarnessTransport.opened() : null;   // #207: the opened run's device
+    var head = panelHead(od ? 'Configurations · ' + od.label : 'Configurations', 'How much agents may do, what they may spend and how ' + (od ? od.label + ', the device of the opened run,' : 'this device') + ' runs them.'); var b = panelBody(); b.classList.add('cfg');
     var bh = el('div'); bh.id = 'cfg-banner-host'; b.appendChild(bh);
     tabBtns = tabsEl(b); panels = {};
     TABS.forEach(function (t) { var p = el('div', 'cfg-p'); p.id = 'cfgp-' + t[0]; p.setAttribute('role', 'tabpanel'); p.setAttribute('aria-labelledby', 'cfgt-' + t[0]); p.tabIndex = 0; panels[t[0]] = p; b.appendChild(p); });

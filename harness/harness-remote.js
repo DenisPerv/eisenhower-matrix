@@ -14,7 +14,7 @@
    which renders agent text with textContent or its escaping helpers. */
 (function () {
   'use strict';
-  var AUTH_KEY = 'td.auth', HANDOVER_KEY = 'td.request.auth', STAY_KEY = 'td.signin.stay', DEV_KEY = 'eis.web.device';
+  var AUTH_KEY = 'td.auth', HANDOVER_KEY = 'td.request.auth', STAY_KEY = 'td.signin.stay';   // #207: eis.web.device no longer picks the default
   var SILENT_MS = 3 * 60000, OFFLINE_MS = 30 * 60000, POLL_MS = 5000, POLL_HIDDEN_MS = 60000, WAIT_MS = 150000;
   var EMPTY = {
     board_history: [], day: { done: [], not_taken: [], waiting: [], cost: 0, no_price: [] }, escalations: [], links: [], wakes: [], master_decisions: [], mother_decisions: {},
@@ -149,25 +149,41 @@
     return isNaN(t) ? null : t;
   }
   function deviceOffline(d, hs, now) { var t = lastSeen(d, hs); return t == null || now - t > OFFLINE_MS; }
-  // one run row of /api/runs: { ...head.run, ts, device } -> with live false and offline/unclosed marks when the device is offline
+  // one run row of /api/runs: { ...head.run, ts, device (label), device_id } -> with live false and offline/unclosed marks when the device is offline
   function runRow(h, d, offline) {
-    var run = (h.head && h.head.run) || {}, out = Object.assign({ ts: h.run_ts }, run, { ts: h.run_ts, device: (d || {}).label || h.device });
+    var run = (h.head && h.head.run) || {}, out = Object.assign({ ts: h.run_ts }, run, { ts: h.run_ts, device: (d || {}).label || h.device, device_id: h.device });
     var closed = !!(run.day_report || run.stopped);
     out.live = !!h.live && !offline;
     if (!closed && (offline || run.unclosed)) { out.unclosed = true; if (offline) out.offline = true; }
     return out;
   }
-  // the device the page opens: the one in the address, else one with a live head on a device that is not offline, else the newest online one
-  function pickDevice(heads, devs, want, now) {
-    var has = function (x) { return heads.some(function (h) { return h.device === x; }); };
-    if (want && has(want)) return want;
-    var on = function (h) { return !deviceOffline(devs[h.device], heads.filter(function (x) { return x.device === h.device; }), now); };
-    var live = heads.filter(function (h) { return h.live && on(h); })[0] || heads.filter(on)[0] || heads[0] || {};
-    return live.device || null;
+  // #207: the runs of every device, newest first (run_ts, then device), each with its own device's offline mark
+  function byNewest(a, b) { return a.run_ts < b.run_ts ? 1 : a.run_ts > b.run_ts ? -1 : String(a.device).localeCompare(String(b.device)); }
+  function runRows(heads, devs, now) {
+    var hs = heads || [];
+    return hs.slice().sort(byNewest).map(function (h) { return runRow(h, devs[h.device], deviceOffline(devs[h.device], hs.filter(function (x) { return x.device === h.device; }), now)); });
   }
+  // #207: the run the page opens, { ts, device } or null. A run is device plus start time. want = { ts, device } from the address:
+  // both -> exactly that run; ts only -> that time on any device, the newest live one first; nothing -> the newest live run of an online
+  // device, else the newest run on an online device, else the newest closed run, else the newest run (T7: an offline device's open run last)
+  function pickRun(heads, devs, want, now) {
+    var all = (heads || []).slice().sort(byNewest);
+    var on = function (h) { return !deviceOffline(devs[h.device], all.filter(function (x) { return x.device === h.device; }), now); };
+    var closed = function (h) { var r = (h.head && h.head.run) || {}; return !!(r.day_report || r.stopped); };
+    var best = function (hs) { return hs.filter(function (h) { return h.live && on(h); })[0] || hs.filter(on)[0] || hs.filter(closed)[0] || hs[0] || null; };
+    var w = want || {}, h = null;
+    if (w.ts && w.device) h = all.filter(function (x) { return x.run_ts === w.ts && x.device === w.device; })[0] || null;
+    if (!h && w.ts) h = best(all.filter(function (x) { return x.run_ts === w.ts; }));
+    if (!h) h = best(all);
+    return h ? { ts: h.run_ts, device: h.device } : null;
+  }
+  // #207: the harness_request arguments of a button press: always the opened run's device, never one the caller passes
+  function commandArgs(dev, args, key) { return Object.assign({}, args, { p_device: dev, p_idem_key: key }); }
+  // #207: the address of a run, its device included when known
+  function runHash(ts, dev) { return '#run=' + ts + (dev ? '&device=' + dev : ''); }
 
   // ---------- the browser side ----------
-  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, pickDevice: pickDevice, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave }; return; }
+  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, runRows: runRows, pickRun: pickRun, runHash: runHash, commandArgs: commandArgs, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave }; return; }
   var W = window, CFG = null, session = null, me = null, device = null, devices = {}, heads = [], roles = {}, lastLimits = null, sessionList = {}, headAt = {};
   var store = function (s) { try { return s(); } catch (e) { return null; } };
   var ls = { get: function (k) { return store(function () { return localStorage.getItem(k); }); }, set: function (k, v) { store(function () { localStorage.setItem(k, v); }); } };
@@ -232,12 +248,19 @@
     return rest('harness_devices?select=device,label,owner_id,beat_at,state,controls').then(function (rows) { devices = {}; (rows || []).forEach(function (d) { devices[d.device] = d; }); });
   }
   function loadHeads() {
-    return rest('harness_heads?select=device,run_ts,seq,live,head,updated_at&order=run_ts.desc').then(function (rows) {
-      heads = rows || [];
-      var hm = /[#&]device=([A-Za-z0-9_-]{1,40})/.exec(location.hash), want = hm ? hm[1] : ss.get(DEV_KEY);
-      want = pickDevice(heads, devices, hm ? want : (want && !deviceOffline(devices[want], heads.filter(function (h) { return h.device === want; }), Date.now()) ? want : null), Date.now());   // T7: an offline device is not opened by default
-      device = want; if (want) ss.set(DEV_KEY, want);
-    });
+    return rest('harness_heads?select=device,run_ts,seq,live,head,updated_at&order=run_ts.desc').then(function (rows) { heads = rows || []; });
+  }
+  // #207: the opened run's device, chosen once when the page loads (the address, else the newest live run of an online device); the
+  // address then names both, so harness.js opens that time and every read and button goes to that device
+  function openRun() {
+    var rm = /[#&]run=([0-9a-z_-]+)/i.exec(location.hash), dm = /[#&]device=([A-Za-z0-9_-]{1,40})/.exec(location.hash);
+    var r = pickRun(heads, devices, { ts: rm ? rm[1] : null, device: dm ? dm[1] : null }, Date.now());
+    device = r ? r.device : null;
+    if (r && (!rm || rm[1] !== r.ts || !dm || dm[1] !== r.device)) {
+      var keep = location.hash.replace(/^#/, '').split('&').filter(function (p) { return p && !/^(run|device)=/.test(p); });
+      var h = runHash(r.ts, r.device) + (keep.length ? '&' + keep.join('&') : '');
+      try { history.replaceState(null, '', h); } catch (e) { location.hash = h; }
+    }
   }
   var myHeads = function () { return heads.filter(function (h) { return h.device === device; }); };
   var offlineNow = function () { return deviceOffline(devices[device], myHeads(), Date.now()); };
@@ -249,7 +272,7 @@
       throw new Error('not signed in. Sign in on the board (/board/) in this browser, then reload this page');
     }
     me = s.user && s.user.id;
-    return Promise.all([loadDevices(), loadHeads(), rest('list_members?select=list_id,role&profile_id=eq.' + q(me)).then(function (r) { roles = {}; (r || []).forEach(function (m) { roles[m.list_id] = m.role; }); }).catch(function () { roles = {}; })]);
+    return Promise.all([loadDevices(), loadHeads(), rest('list_members?select=list_id,role&profile_id=eq.' + q(me)).then(function (r) { roles = {}; (r || []).forEach(function (m) { roles[m.list_id] = m.role; }); }).catch(function () { roles = {}; })]).then(openRun);
   });
 
   function household(ts, field) {
@@ -284,7 +307,7 @@
   function getJson(u) {
     return ready.then(function () {
       var m;
-      if (u === '/api/runs') return Promise.all([loadHeads(), loadDevices()]).then(function () { var off = offlineNow(); return myHeads().map(function (h) { return runRow(h, devices[h.device], off); }); });
+      if (u === '/api/runs') return Promise.all([loadHeads(), loadDevices()]).then(function () { return runRows(heads, devices, Date.now()); });
       if (u === '/api/budget') { var n = myHeads()[0]; return n ? household(n.run_ts, 'budget').then(function (b) { return b || {}; }) : Promise.resolve({}); }
       if (u === '/api/limits') return webConfig().then(function (c) { return c.limits; });
       if ((m = /^\/api\/runs\/([0-9a-z_-]+)\/feed\/([a-z0-9_-]+)(?:\?after=(-?\d+))?$/.exec(u))) return readFeed(m[1], m[2], m[3] ? Number(m[3]) : -1);
@@ -335,7 +358,7 @@
     return String(e.message || e);
   }
   function request(args) {
-    return rpc('harness_request', Object.assign({ p_device: device, p_idem_key: idem() }, args)).then(function (c) {
+    return rpc('harness_request', commandArgs(device, args, idem())).then(function (c) {
       var until = Date.now() + WAIT_MS;
       var look = function () {
         return rest('harness_commands?select=state,result&id=eq.' + q(c.id)).then(function (r) {
@@ -373,7 +396,7 @@
     var tick = function () {
       ready.then(function () { return Promise.all([loadHeads(), loadDevices()]); }).then(function () {
         var head = headOf(ts), d = devices[device];
-        var list = myHeads().map(function (x) { return x.run_ts + (x.live ? '*' : ''); }).join(',');
+        var list = heads.map(function (x) { return x.device + '/' + x.run_ts + (x.live ? '*' : ''); }).join(',');
         if (lastList !== null && list !== lastList) h.runs();
         lastList = list;
         if (head && lastSeq !== null && head.seq !== lastSeq) h.change();
@@ -422,5 +445,7 @@
   }
 
   // rpc and ready: the Configurations page (config.js) writes Autonomy, intake and budgets with this origin's sign-in through them
-  W.HarnessTransport = { getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
+  // #207 opened(): the run this page shows, { device, label } (header, Runs mark, Configurations heading)
+  function opened() { return device ? { device: device, label: (devices[device] || {}).label || device } : null; }
+  W.HarnessTransport = { opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();

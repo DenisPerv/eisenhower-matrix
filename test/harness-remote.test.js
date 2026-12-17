@@ -141,6 +141,52 @@ test('T7: a device silent for more than 30 min is offline; its open runs are not
   assert.equal(closed.unclosed, undefined, 'a closed run is just closed');
   assert.equal(R.runRow({ device: 'pc', run_ts: 'x', live: false, head: { run: { unclosed: true } } }, pc, false).unclosed, true, 'the PC marked it not closed');
   const devs = { lap: lap, pc: pc };
-  assert.equal(R.pickDevice([hLap, hPc], devs, null, now), 'pc', 'the live head of an offline device does not win');
-  assert.equal(R.pickDevice([hLap, hPc], devs, 'lap', now), 'lap', 'the address still opens it');
+  assert.deepEqual(R.pickRun([hLap, hPc], devs, null, now), { ts: hPc.run_ts, device: 'pc' }, 'the live head of an offline device does not win');
+  assert.deepEqual(R.pickRun([hLap, hPc], devs, { ts: hLap.run_ts, device: 'lap' }, now), { ts: hLap.run_ts, device: 'lap' }, 'the address still opens it');
+});
+
+// #207: the runs of every device in one list; a run is device plus start time
+const now7 = Date.parse('2026-12-17T11:00:00Z');
+const devs7 = { pc: { device: 'pc', label: 'Max PC', beat_at: '2026-12-17T10:59:00Z' }, lap: { device: 'lap', label: "Anastasiia's laptop", beat_at: '2026-12-17T10:58:00Z' }, old: { device: 'old', label: 'Old PC', beat_at: '2026-11-01T10:00:00Z' } };
+const H = (device, run_ts, live, run, upd) => ({ device, run_ts, live, seq: 1, updated_at: upd || '2026-12-17T10:50:00Z', head: { run: Object.assign({ ts: run_ts, sessions: 3, escalations: 0 }, run || {}) } });
+const pcLive = H('pc', '2026-12-17--10-51', true), lapOpen = H('lap', '2026-12-17--00-45', false), pcOld = H('pc', '2026-12-16--01-21', false, { day_report: true });
+const oldOpen = H('old', '2026-12-17--09-00', true, {}, '2026-11-01T10:00:00Z');
+
+test('#207 runRows: both devices on one day, newest first, each labelled; an offline device keeps its mark', () => {
+  const rows = R.runRows([pcOld, lapOpen, oldOpen, pcLive], devs7, now7);
+  assert.deepEqual(rows.map((r) => [r.ts, r.device, r.device_id]), [
+    ['2026-12-17--10-51', 'Max PC', 'pc'], ['2026-12-17--09-00', 'Old PC', 'old'], ['2026-12-17--00-45', "Anastasiia's laptop", 'lap'], ['2026-12-16--01-21', 'Max PC', 'pc']]);
+  assert.equal(rows[0].live, true);
+  assert.equal(rows[1].live, false); assert.equal(rows[1].offline, true); assert.equal(rows[1].unclosed, true, 'offline device: not closed · device offline');
+  assert.equal(rows[2].offline, undefined, 'an online device is not marked offline');
+});
+
+test('#207 same start time on two devices: two rows that open separately', () => {
+  const a = H('pc', '2026-12-17--06-00', false), b = H('lap', '2026-12-17--06-00', true);
+  const rows = R.runRows([a, b], devs7, now7);
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows.map((r) => r.device_id).sort(), ['lap', 'pc']);
+  assert.deepEqual(R.pickRun([a, b], devs7, { ts: '2026-12-17--06-00', device: 'pc' }, now7), { ts: '2026-12-17--06-00', device: 'pc' });
+  assert.deepEqual(R.pickRun([a, b], devs7, { ts: '2026-12-17--06-00', device: 'lap' }, now7), { ts: '2026-12-17--06-00', device: 'lap' });
+  assert.deepEqual(R.pickRun([a, b], devs7, { ts: '2026-12-17--06-00' }, now7), { ts: '2026-12-17--06-00', device: 'lap' }, '#run only: the live one first');
+  assert.equal(R.runHash('2026-12-17--06-00', 'pc'), '#run=2026-12-17--06-00&device=pc');
+  assert.equal(R.runHash('2026-12-17--06-00', null), '#run=2026-12-17--06-00');
+});
+
+test('#207 pickRun default: the newest live run of an online device; an offline live head and an unknown address do not win', () => {
+  assert.deepEqual(R.pickRun([pcOld, lapOpen, oldOpen, pcLive], devs7, null, now7), { ts: '2026-12-17--10-51', device: 'pc' });
+  assert.deepEqual(R.pickRun([pcOld, lapOpen, oldOpen], devs7, {}, now7), { ts: '2026-12-17--00-45', device: 'lap' }, 'no live run: newest on an online device');
+  assert.deepEqual(R.pickRun([pcOld, lapOpen, pcLive], devs7, { ts: '2026-12-17--00-45' }, now7), { ts: '2026-12-17--00-45', device: 'lap' }, '#run only opens that time');
+  assert.deepEqual(R.pickRun([pcOld, pcLive], devs7, { ts: 'nope', device: 'lap' }, now7), { ts: '2026-12-17--10-51', device: 'pc' }, 'an unknown run falls back to the default');
+  assert.equal(R.pickRun([], devs7, null, now7), null);
+});
+
+test('#207 commandArgs: a button press goes to the opened run device only', () => {
+  const x = R.commandArgs('lap', { p_run_ts: '2026-12-17--00-45', p_action: 'stop', p_name: 'do-x', p_device: 'pc' }, 'k1');
+  assert.equal(x.p_device, 'lap'); assert.equal(x.p_idem_key, 'k1'); assert.equal(x.p_action, 'stop');
+});
+
+test('#207 the browser side no longer reads eis.web.device to pick the default', () => {
+  const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'harness', 'harness-remote.js'), 'utf8');
+  assert.equal(/ss\.get\(DEV_KEY\)|'eis\.web\.device'\s*[;,]/.test(src), false);
 });

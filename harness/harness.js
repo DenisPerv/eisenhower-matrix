@@ -727,7 +727,7 @@ document.querySelectorAll('.nv[data-v]').forEach(function(b){b.onclick=function(
 
 function linkBtn(name,txt){var b=el('button','lk',txt||byName[name].short);b.type='button';b.onclick=function(){select(name,true)};return b}
 function select(name,user){if(!byName[name])return;backToRun();state.lastSel=name;lightRoutine(false);restoreSize();if(name!==state.sel){state.draft=DRAFTS[name]||'';state.msg=null;state.tab='about'}state.sel=name;state.stageHi=null;setLit();if(document.activeElement&&document.activeElement.closest&&!document.activeElement.closest('#panel'))opener=document.activeElement;markSel();renderSession();openPanel('session');updatePanelLive();syncWf();
-  if(user){var h='#run='+D.ts+'&s='+name;try{history.replaceState(null,'',h)}catch(e){location.hash=h}var f=$('p-title');if(f)f.focus({preventScroll:true})}req()}
+  if(user){var od=TRX&&TRX.opened?TRX.opened():null,h='#run='+D.ts+(od?'&device='+od.device:'')+'&s='+name;try{history.replaceState(null,'',h)}catch(e){location.hash=h}var f=$('p-title');if(f)f.focus({preventScroll:true})}req()}
 function markSel(){document.querySelectorAll('.row').forEach(function(r){if(r.dataset.s===state.sel)r.setAttribute('aria-current','true');else r.removeAttribute('aria-current')});modelDirty=true;syncScene()}
 
 /* a task on focus: every reason, its sessions */
@@ -1008,12 +1008,16 @@ function buildEsc(b){ESC.forEach(function(e,i){if($('ec'+i))return;var a=el('art
     var f=el('div','ecf');f.id='ecf'+i;f.tabIndex=0;f.setAttribute('role','region');f.setAttribute('aria-label','Full text of escalation '+e.n);f.appendChild(md(e.raw+(e.decision?'\n\n'+e.decision:'')));var mm=el('div','ecm');var w=el('button','cmpa','Read wide');w.type='button';w.onclick=function(){opener=w;renderEsc();var c=$('esc'+i);if(c){c.scrollIntoView({block:'start'});var dt=c.querySelector('details');if(dt)dt.open=true}};mm.appendChild(w);f.appendChild(mm);a.appendChild(f);b.appendChild(a)})}
 function syncEsc(){ESC.forEach(function(e,i){var s=$('ecs'+i);if(!s)return;var t=state.t,x=t<e.t?['ec-fut','later']:e.td&&t>=e.td?['ec-dec','decided '+fm(e.td)]:e.td?['ec-wait','raised '+fm(e.t)]:['ec-wait','no decision'];s.textContent=x[1];s.className=x[0];$('ec'+i).classList.toggle('fut',t<e.t)})}
 function hmOf(x){var m=/(\d{1,2}:\d{2})/.exec(x||'');return m?m[1]:null}
-var runCur=D.ts;
-function buildRuns(b){b.textContent='';var day=null;RUNS.forEach(function(r){var d=r.ts.slice(0,10);if(d!==day){day=d;b.appendChild(el('h3','rday',d))}var closed=r.day_report||r.stopped,det=r.sessions+' sessions, '+(r.cost!=null?usd(r.cost)+' at API prices, ':'')+r.escalations+' escalated';var bt=el('button','rrow');bt.type='button';bt.dataset.ts=r.ts;var bb=el('b');var mk=el('i','rmk'+(closed?'':r.unclosed?' unclosed':' open'));bb.appendChild(mk);bb.appendChild(document.createTextNode((hmOf(r.start)||hmOf(r.ts.replace(/.*--(\d\d)-(\d\d).*/,'$1:$2'))||'?')+(r.stopped_at?' to '+fm(Date.parse(r.stopped_at)):closed?'':r.offline?', not closed · device offline':', not closed')));bt.appendChild(bb);bt.appendChild(el('span','rdt',det));bt.title=det;bt.setAttribute('aria-label','Run '+r.ts+': '+det);bt.onclick=function(){switchRun(r)};b.appendChild(bt)});markRun()}
-function markRun(){document.querySelectorAll('.rrow').forEach(function(x){if(x.dataset.ts===runCur)x.setAttribute('aria-current','true');else x.removeAttribute('aria-current')})}
+/* #207: on the web a run is device plus start time; the transport names the opened run's device */
+function openedDev(){var o=TRX&&TRX.opened?TRX.opened():null;return o||null}
+function runKey(ts,dev){return ts+'|'+(dev||'')}
+var runCur=runKey(D.ts,(openedDev()||{}).device);
+function buildRuns(b){b.textContent='';var day=null;RUNS.forEach(function(r){var d=r.ts.slice(0,10);if(d!==day){day=d;b.appendChild(el('h3','rday',d))}var closed=r.day_report||r.stopped,det=r.sessions+' sessions, '+(r.cost!=null?usd(r.cost)+' at API prices, ':'')+r.escalations+' escalated';var bt=el('button','rrow');bt.type='button';bt.dataset.ts=r.ts;bt.dataset.key=runKey(r.ts,r.device_id);var bb=el('b');var mk=el('i','rmk'+(closed?'':r.unclosed?' unclosed':' open'));bb.appendChild(mk);var who=r.device_id&&r.device?' · '+r.device:'';bb.appendChild(document.createTextNode((hmOf(r.start)||hmOf(r.ts.replace(/.*--(\d\d)-(\d\d).*/,'$1:$2'))||'?')+(r.stopped_at?' to '+fm(Date.parse(r.stopped_at)):'')+who+(closed?'':r.offline?', not closed · device offline':r.live?', running':', not closed')));bt.appendChild(bb);bt.appendChild(el('span','rdt',det));bt.title=det;bt.setAttribute('aria-label','Run '+r.ts+(who?' on '+r.device:'')+': '+det);bt.onclick=function(){switchRun(r)};b.appendChild(bt)});markRun()}
+function markRun(){document.querySelectorAll('.rrow').forEach(function(x){if(x.dataset.key===runCur||(!openedDev()&&x.dataset.ts===D.ts))x.setAttribute('aria-current','true');else x.removeAttribute('aria-current')})}
 function backToRun(){}
 /* a run is the whole page: choosing one loads it */
-function switchRun(r){if(r.ts===D.ts)return;location.hash='#run='+r.ts;location.reload()}
+function runHashOf(ts,dev){return '#run='+ts+(dev?'&device='+dev:'')}
+function switchRun(r){if(runKey(r.ts,r.device_id)===runCur||(!r.device_id&&r.ts===D.ts))return;location.hash=runHashOf(r.ts,r.device_id);location.reload()}
 /* resume and fork: never a dead end */
 function cmdBlock(s,pre){var w=el('div','cmds');var c=s.controls;if(!c.copy){w.appendChild(el('p','sub','No session id.'));return w}
   var r=el('div','cmdr');if(c.continue_in_claude){var a=el('a','btn','Continue in Claude');a.href=c.continue_in_claude;a.id=pre+'claude';a.title='Opens a copy in the Claude app; the original is untouched. Needs tools/install-continue-handler.ps1. The handler refuses while it runs or holds its task.';r.appendChild(gate(a,'claude',s))}
@@ -1220,7 +1224,7 @@ function getJson(u){if(TRX&&TRX.getJson)return TRX.getJson(u);return fetch(u).th
 var writeToken=null;
 function postJson(u,body){if(TRX&&TRX.postJson)return TRX.postJson(u,body);return (writeToken?Promise.resolve(writeToken):getJson('/api/ping').then(function(p){writeToken=p.token;return writeToken})).then(function(tk){return fetch(u,{method:'POST',headers:{'Content-Type':'application/json','X-Eis-Token':tk},body:JSON.stringify(body)})}).then(function(r){return r.json().catch(function(){return{}}).then(function(j){return{ok:r.ok,status:r.status,json:j}})})}
 function addSpendRow(rows,l,label,mc){var r=el('span','spr '+mc);r.dataset.l=l;r.appendChild(el('span',null,label));var w=el('span','spw');w.appendChild(el('i'));r.appendChild(w);r.appendChild(el('span',null,''));rows.appendChild(r)}
-function syncNowHead(){var p=$('nowpast');if(p)p.textContent=LIVE?'Live: this run is going now.':D.unclosed?'Not closed'+(D.offline?' · device offline':'')+': '+D.ts.slice(0,10)+'. Its sessions stopped without a day report.':'A past run: '+D.ts.slice(0,10)+'.'}
+function syncNowHead(){var p=$('nowpast'),od=TRX&&TRX.opened?TRX.opened():null;if(p)p.textContent=(od?od.label+' · ':'')+(LIVE?'Live: this run is going now.':D.unclosed?'Not closed'+(D.offline?' · device offline':'')+': '+D.ts.slice(0,10)+'. Its sessions stopped without a day report.':'A past run: '+D.ts.slice(0,10)+'.')}
 function syncTransport(){['play','replay','scrub','speed','prev','next'].forEach(function(id){$(id).disabled=LIVE});$('replay').title=LIVE?'Replay comes when the day has closed.':'';$('transport').setAttribute('aria-label',LIVE?'Live run '+D.ts:'Replay of '+D.ts)}
 var liveTimer=0,liveTicks=0;
 function startLive(){if(liveTimer)return;state.playing=false;liveTimer=setInterval(function(){T1=calcT1();state.t=T1;if(++liveTicks%60===0){buildReplayEvents();rebuild(state.t)}else advance(state.t,true);syncTime();req()},500)}
@@ -1283,7 +1287,7 @@ $('replay').onclick=function(){stopPlay();state.reportSeen=false;state.climb=nul
   requestAnimationFrame(function(){requestAnimationFrame(function(){STAGE.classList.remove('snap');document.documentElement.classList.remove('snap');startPlay()})})};
 $('skip').onclick=function(e){e.preventDefault();var r=document.querySelector(VIEW==='classic'?'.wfr':'#tree .row');if(r)r.focus()};
 function fromHash(){var m=location.hash.match(/[#&]s=([^&]+)/);return m&&byName[decodeURIComponent(m[1])]?decodeURIComponent(m[1]):null}
-window.addEventListener('hashchange',function(){var rm=location.hash.match(/run=([0-9a-z_-]+)/i);if(rm&&rm[1]!==D.ts){location.reload();return}var tk=location.hash.match(/[#&]task=([0-9a-f-]{36})/i);if(tk){openResult(tk[1]);return}var n=fromHash();if(n&&n!==state.sel)select(n)});
+window.addEventListener('hashchange',function(){var rm=location.hash.match(/run=([0-9a-z_-]+)/i);var dmh=location.hash.match(/[#&]device=([A-Za-z0-9_-]+)/),odh=TRX&&TRX.opened?TRX.opened():null;if((rm&&rm[1]!==D.ts)||(dmh&&odh&&dmh[1]!==odh.device)){location.reload();return}var tk=location.hash.match(/[#&]task=([0-9a-f-]{36})/i);if(tk){openResult(tk[1]);return}var n=fromHash();if(n&&n!==state.sel)select(n)});
 function measure(){W=innerWidth;H=innerHeight;G.mob=W<760;placeDocks();DPR=Math.min(devicePixelRatio||1,1.5);cv.width=W*DPR;cv.height=H*DPR;applySize();readPos();bakeScene();req()}
 var rz;window.addEventListener('resize',function(){clearTimeout(rz);rz=setTimeout(measure,120)});
 reduce.addEventListener('change',function(){stopPlay()});
