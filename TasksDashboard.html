@@ -2217,6 +2217,14 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     if (!s || !SESSION_ID.test(String(s.session_id || '')) || !CONTINUE_REF.test(ref)) return null;
     return { sid: s.session_id, href: 'homeos-claude://continue?sid=' + s.session_id + '&ref=' + encodeURIComponent(ref), command: 'claude --resume ' + s.session_id + ' --fork-session' };
   }
+  // Continue in Claude never clicks silently (homeos-tasks#208): the on-page message for a click that opened nothing
+  // ('no-handler': the window kept focus, so no protocol handler launched) or a task with no session ('no-session').
+  const CONTINUE_INSTALL = 'HomeOS-TasksBoardHarness/tools/install-continue-handler.ps1';
+  function continueFeedback(reason, command) {
+    if (reason === 'no-session') return { reason, text: 'Nothing to continue: this task has no plan or do session yet.', command: '' };
+    const cmd = typeof command === 'string' && /^claude --resume [0-9a-fA-F-]{36} --fork-session$/.test(command) ? command : '';
+    return { reason: 'no-handler', text: 'Nothing opened on this computer. Install the handler once: powershell -File ' + CONTINUE_INSTALL + (cmd ? ', or copy the command and run it.' : '.'), command: cmd };
+  }
   // the inverse of an action, sent as a new versioned PATCH
   function inverseOf(action, before, fields, nowIso) {
     if (action === 'create') return { deleted_at: nowIso };
@@ -3698,7 +3706,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
@@ -6170,11 +6178,32 @@ async function restoreTask(t) {
 
 // Continue in Claude (card contract 9): a link to the per-user handler, so no CSP change; the tooltip says what it needs.
 // One button only, right of the window's title (Anastasiia, 2026-11-08): the copy icon beside it ran the same command
-const CONTINUE_TIP = 'Opens a copy of this task\'s session in the Claude app. Needs the handler: run tools/continue/install-continue-handler.ps1 once. Without it a click does nothing.';
+const CONTINUE_TIP = 'Opens a copy of this task\'s session in the Claude app. Needs the handler: run ' + C.CONTINUE_INSTALL + ' once. If nothing opens, the page says why and offers the command to copy.';
+const CONTINUE_WAIT_MS = 1500;
 function continueHtml(t, slug) {
   const c = C.continueLink(t, slug); if (!c) return '';
-  return '<a class="fref fcont" href="' + esc(c.href) + '" title="' + esc(CONTINUE_TIP) + '">Continue in Claude</a>';
+  return '<a class="fref fcont" href="' + esc(c.href) + '" data-cmd="' + esc(c.command) + '" title="' + esc(CONTINUE_TIP) + '">Continue in Claude</a>';
 }
+// homeos-tasks#208: a launched handler takes the focus (blur or hidden page); after CONTINUE_WAIT_MS without that, say why on the page
+function continueToast(f) {
+  document.querySelector('.toast')?.remove(); clearTimeout(toastTimer); lastUndo = null;
+  const el = document.createElement('div'); el.className = 'toast cont-toast'; el.setAttribute('role', 'status');
+  el.innerHTML = '<span>' + esc(f.text) + '</span>' + (f.command ? '<button type="button" class="cont-copy">Copy command</button>' : '');
+  (DECK && DECK.dlg.open ? DECK.dlg : LM && LM.dlg.open ? LM.dlg : document.querySelector('dialog[open]') || document.body).append(el);
+  const b = el.querySelector('.cont-copy');
+  if (b) b.onclick = () => { const done = () => { b.textContent = 'Copied'; }; try { navigator.clipboard.writeText(f.command).then(done, () => { b.textContent = f.command; }); } catch (e) { b.textContent = f.command; } };
+  toastTimer = setTimeout(() => el.remove(), 15000);
+}
+function continueWatch(e) {
+  const a = e.target && e.target.closest ? e.target.closest('a.fcont') : null; if (!a) return;
+  let left = false; const off = () => { left = true; };
+  window.addEventListener('blur', off); document.addEventListener('visibilitychange', off);
+  setTimeout(() => {
+    window.removeEventListener('blur', off); document.removeEventListener('visibilitychange', off);
+    if (!left && !document.hidden) continueToast(C.continueFeedback('no-handler', a.dataset.cmd));
+  }, CONTINUE_WAIT_MS);
+}
+document.addEventListener('click', continueWatch, true);
 // a task of an archived list (Lists window): not loaded with the board, read fresh and shown read only (card contract 7); the Continue button stays
 async function openArchivedTask(id, list, opener) {
   const r = await rest('GET', 'items?select=*&id=eq.' + id);
