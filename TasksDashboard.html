@@ -1867,6 +1867,9 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     const d = t && isPlain(t.details) && isPlain(t.details.decision) ? t.details.decision : null;
     const lab = x => typeof x === 'string' ? x.trim() : '';
     if (!d || !lab(d.label_1) || !lab(d.label_0)) return null;
+    // an applied decision belongs to an earlier round: when the body holds an open "## Your answer" again, a new card asks a new question
+    // and the old buttons must not hide its answer field (2026-12-18, Maksym: H209 showed "Approve plan v1" over its A/B/C card)
+    if (d.applied_at && t.notes !== undefined && answerSection(t.notes)) return null;
     return { label_1: lab(d.label_1), label_0: lab(d.label_0), answer: d.answer === 1 || d.answer === 0 ? d.answer : null,
       answered_by: d.answered_by || null, answered_at: d.answered_at || null, applied_at: d.applied_at || null, applied_result: d.applied_result || null };
   }

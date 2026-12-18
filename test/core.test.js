@@ -148,3 +148,11 @@ test('time zone: a due time keeps its instant whatever the machine zone (core ne
   assert.equal(t.deadline.toISOString(), '2026-03-29T00:30:00.000Z');
   assert.equal(C.taskToPatch(t, ['deadline']).due_at, '2026-03-29T00:30:00.000Z');
 });
+
+test('decisionOf: an applied decision does not cover a new open answer section (H209, 2026-12-18)', () => {
+  const details = { decision: { v: 1, answer: 1, label_0: 'Needs changes', label_1: 'Approve plan v1', applied_at: '2026-12-17T19:25:33Z' } };
+  assert.ok(C.decisionOf({ details, notes: 'plan\n\n## Answer (read 2026-12-17)\nChosen' }), 'applied, no open section: still shown');
+  assert.equal(C.decisionOf({ details, notes: 'q\n\n' + C.ANSWER_HEADING + '\n' + C.ANSWER_PROMPT }), null, 'a new card: the old block is not drawn');
+  const open = { decision: { ...details.decision, applied_at: null } };
+  assert.ok(C.decisionOf({ details: open, notes: C.ANSWER_HEADING }), 'not applied yet: kept');
+});
