@@ -252,3 +252,92 @@ test('energy from power: hourly mean watts summed per day as kWh; pointCount', (
   assert.ok(bars.length >= 2); assert.ok(Math.abs(bars.reduce((a, b) => a + b.v, 0) - 3.6) < 1e-9);
   assert.equal(DD.pointCount({ kind: 'bars', bars: [1, 2] }), 2); assert.equal(DD.pointCount({ kind: 'line', segments: [[1], [2, 3]] }), 3);
 });
+
+// ---------- 2026-12-18: hub last, labels, statistics builder, remembered filters ----------
+test('group by type: the Hub comes after every other type', () => {
+  const devs = [{ id: 1, name: 'Gateway', type: 'hub' }, { id: 2, name: 'H', type: 'heater' }, { id: 3, name: 'S', type: 'sensor' }, { id: 4, name: 'P', type: 'plug_metering' }];
+  const g = DD.group(devs, 'type').map((x) => x.label);
+  assert.equal(g[g.length - 1], 'Hub'); assert.deepEqual(g.slice(0, -1), ['Heater', 'Power socket', 'Sensor']);
+  assert.equal(DD.group(devs, 'room').length, 1);
+});
+
+test('labels: every metric the store has reads in words with its unit', () => {
+  assert.equal(DD.heading('ch2o_mg_m3'), 'Formaldehyde (CH₂O, mg/m³)');
+  assert.equal(DD.heading('voc_ppm'), 'VOC (ppm)'); assert.equal(DD.heading('current_ma'), 'Current (mA)');
+  assert.equal(DD.heading('valve_pct'), 'Valve opening (%)'); assert.equal(DD.heading('setpoint_c'), 'Target (°C)');
+  for (const m of ['on', 'heating', 'temperature_c', 'humidity_pct', 'co2_ppm', 'power_w', 'voltage_v', 'energy_kwh']) assert.doesNotMatch(DD.heading(m), /_/);
+});
+
+function store() {
+  const now = T('2026-12-18T12:00:00Z'), hourly = [], readings = [];
+  const devices = [
+    { id: 1, name: 'Heater A', type: 'heater', room: 'bedroom' }, { id: 2, name: 'Heater B', type: 'heater', room: 'bedroom' },
+    { id: 3, name: 'Heater C', type: 'heater', room: 'living' }, { id: 4, name: 'Plug', type: 'plug_metering', room: null }, { id: 5, name: 'Hub', type: 'hub' }
+  ];
+  for (let i = 1; i <= 14 * 24; i++) {
+    const hour = new Date(now - i * H).toISOString();
+    hourly.push({ device_id: 1, metric: 'temperature_c', hour, min: 17, max: 19, mean: 18, n: 4 });
+    hourly.push({ device_id: 2, metric: 'temperature_c', hour, min: 19, max: 21, mean: 20, n: 4 });
+    hourly.push({ device_id: 3, metric: 'temperature_c', hour, min: 21, max: 23, mean: 22, n: 4 });
+    hourly.push({ device_id: 4, metric: 'energy_kwh', hour, min: 0, max: 0, mean: 0, n: 4, energy_delta: 0.1 });
+  }
+  readings.push({ device_id: 1, metric: 'temperature_c', value: 18.5, measured_at: new Date(now - 60000).toISOString() });
+  return { now, d: { devices, readings, readings_hourly: hourly } };
+}
+
+test('builder: average per room per day, none = one combined line, min and max, energy summed per day', () => {
+  const { now, d } = store();
+  const sel = DD.cleanSelection({ metrics: ['temperature_c'], devices: [1, 2, 3], agg: 'avg', bucket: 'day', compare: 'room', range: 'week' }, d);
+  const r = DD.aggregate(d, sel, now);
+  assert.equal(r.bucket, 'day');
+  assert.deepEqual(r.lines.map((l) => l.group), ['Bedroom', 'Living room']);
+  const bed = r.lines[0].segments.flat(); assert.ok(bed.length >= 6); assert.ok(bed.every((p) => p.v === 19));
+  assert.ok(r.lines[1].segments.flat().every((p) => p.v === 22));
+  const one = DD.aggregate(d, { ...sel, compare: 'none' }, now); assert.equal(one.lines.length, 1); assert.ok(Math.abs(one.lines[0].segments.flat()[2].v - 20) < 1e-9);
+  assert.ok(DD.aggregate(d, { ...sel, agg: 'min' }, now).lines[0].segments.flat().every((p) => p.v === 17));
+  assert.ok(DD.aggregate(d, { ...sel, agg: 'max' }, now).lines[1].segments.flat().every((p) => p.v === 23));
+  const sm = r.summary[0]; assert.equal(sm.min, 18); assert.equal(sm.max, 22); assert.ok(Math.abs(sm.avg - 20) < 1e-9); assert.equal(sm.current, 18.5); assert.equal(sm.change, 0);
+  const e = DD.aggregate(d, DD.cleanSelection({ metrics: ['energy_kwh'], devices: [4], agg: 'avg', bucket: 'day', compare: 'device', range: 'week' }, d), now);
+  const full = e.lines[0].segments.flat().filter((p) => Math.abs(p.v - 2.4) < 1e-9); assert.ok(full.length >= 5, 'a full day is 24 x 0.1 kWh');
+  assert.ok(e.summary[0].total); assert.ok(Math.abs(e.summary[0].avg - 16.8) < 0.2);
+});
+
+test('builder: auto bucket by range, Lisbon week starts on Monday, custom dates, units become small multiples', () => {
+  assert.equal(DD.autoBucket(24 * H), 'hour'); assert.equal(DD.autoBucket(30 * 24 * H), 'day'); assert.equal(DD.autoBucket(365 * 24 * H), 'week'); assert.equal(DD.autoBucket(800 * 24 * H), 'month');
+  assert.equal(DD.bucketStart(T('2026-12-18T15:00:00Z'), 'week'), T('2026-12-14T00:00:00Z'));
+  assert.equal(DD.bucketStart(T('2026-07-15T15:00:00Z'), 'month'), T('2026-06-30T23:00:00Z'));
+  const { now, d } = store();
+  const p = DD.period({ range: 'custom', from: '2026-12-10', to: '2026-12-12' }, d, now);
+  assert.equal(p.from, T('2026-12-10T00:00:00Z')); assert.equal(p.to, T('2026-12-13T00:00:00Z'));
+  const r = DD.aggregate(d, DD.cleanSelection({ metrics: ['temperature_c', 'energy_kwh'], devices: [1, 4], compare: 'device', range: 'week' }, d), now);
+  assert.deepEqual(DD.chartsByUnit(r).map((c) => c.unit), ['°C', 'kWh']);
+});
+
+test('presets pick the metrics and devices that have data', () => {
+  const { d } = store();
+  const c = DD.builderDefaults(d, 'comfort'); assert.deepEqual(c.metrics, ['temperature_c']); assert.deepEqual(c.devices, [1, 2, 3]); assert.equal(c.compare, 'room');
+  const e = DD.builderDefaults(d, 'energy'); assert.deepEqual(e.devices, [4]); assert.equal(e.agg, 'sum');
+  assert.deepEqual(Object.keys(DD.PRESETS), ['comfort', 'heating', 'air', 'energy']);
+});
+
+test('remembered filters: stored per person, restored, cleaned against the data, and the address wins', () => {
+  assert.equal(DD.prefsKey('Anna@Example.com'), 'td.devices.prefs.anna@example.com'); assert.equal(DD.prefsKey(null), 'td.devices.prefs.example');
+  const stored = { tab: 'stats', by: 'type', range: 'month', builder: { preset: 'custom', metrics: ['temperature_c'], devices: [1, 3], pick: 'device', agg: 'max', bucket: 'week', compare: 'none', range: 'all' } };
+  const back = JSON.parse(JSON.stringify(DD.mergePrefs(stored, {})));
+  assert.deepEqual(back, stored, 'nothing in the address: the stored filters come back unchanged');
+  const { d } = store();
+  const sel = DD.cleanSelection(back.builder, d);
+  assert.deepEqual([sel.metrics, sel.devices, sel.pick, sel.agg, sel.bucket, sel.compare, sel.range], [['temperature_c'], [1, 3], 'device', 'max', 'week', 'none', 'all']);
+  const url = DD.mergePrefs(stored, { by: 'room', metrics: 'energy_kwh', devices: '4', agg: 'sum', srange: 'week', tab: 'stats' });
+  assert.equal(url.by, 'room'); assert.deepEqual(url.builder.metrics, ['energy_kwh']); assert.deepEqual(url.builder.devices, [4]); assert.equal(url.builder.agg, 'sum'); assert.equal(url.builder.range, 'week');
+  assert.equal(stored.by, 'type', 'the stored object is not changed in place');
+  const gone = DD.cleanSelection({ metrics: ['nope'], devices: [99], agg: 'bad', range: 'bad' }, d);
+  assert.deepEqual(gone.metrics, ['temperature_c']); assert.deepEqual(gone.devices, []); assert.equal(gone.agg, 'avg'); assert.equal(gone.range, 'week');
+  const pre = DD.mergePrefs(stored, { preset: 'energy' }); assert.equal(pre.builder.preset, 'energy'); assert.equal(pre.builder.metrics, undefined);
+});
+
+test('small multiples: the same unit at very different sizes gets its own chart', () => {
+  const line = (metric, unit, v) => ({ metric, unit, label: metric, group: 'g', segments: [[{ t: 1, v }, { t: 2, v }]] });
+  const c = DD.chartsByUnit({ lines: [line('co2_ppm', 'ppm', 400), line('voc_ppm', 'ppm', 0.1), line('temperature_c', '°C', 20), line('setpoint_c', '°C', 21)] });
+  assert.deepEqual(c.map((x) => x.metrics.join('+')), ['co2_ppm', 'voc_ppm', 'temperature_c+setpoint_c']);
+});
