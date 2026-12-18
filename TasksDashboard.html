@@ -5925,7 +5925,8 @@ function openTask(id, quad, opts) {
   const fdx = dlg.querySelector('#fdx');
   const DS = { ans: [], own: [], ownOpen: [], declining: false, reason: '', histAll: false };
   const qs = dqOn ? dqCard.questions : [];
-  const answerOf = i => DS.ownOpen[i] ? String(DS.own[i] || '').trim() : DS.ans[i] || C.bareAnswer(qs[i], dec);
+  // a question with no options has only the text box, always open (2026-12-18, Maksym: Send answer stayed off on #213 and #215)
+  const answerOf = i => DS.ownOpen[i] || !(qs[i].options || []).length ? String(DS.own[i] || '').trim() || C.bareAnswer(qs[i], dec) : DS.ans[i] || C.bareAnswer(qs[i], dec);
   const complete = () => qs.every((x, i) => !!answerOf(i));
   const answered = dec ? dec.answer !== null : dqOn && !!(ansOpen && ansOpen.text);
   const canAnswer = dec ? decOn : dqOn && editable;
