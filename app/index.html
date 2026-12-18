@@ -1075,7 +1075,7 @@ const me = () => D.me;
 const L = id => D.listById[id];
 const lname = id => L(id) ? L(id).name : '?';
 const role = id => D.roles[id];
-const ref = t => ((lname(t.list)[0] || '?').toUpperCase()) + t.num; /* the web's refText: list initial + number */
+const ref = t => C.gidRef(t, ((lname(t.list)[0] || '?').toUpperCase()) + t.num); /* the web's refText: #<gid> (db/046), else list initial + number */
 /* the phone's own list choice (localStorage td.app.list), so the desktop's prefs.list stays as it is; prefs.list is the first default */
 const LIST_KEY = 'td.app.list';
 const curListId = () => { const p = store.get(LIST_KEY) || D.prefs.list; return p !== 'all' && L(p) ? p : 'all'; };
@@ -1274,6 +1274,23 @@ function renderAll() {
 
 /* ---------- actions on tasks ---------- */
 const task = id => D.find(id);
+/* task links (db/046, web: setTaskUrl, openLinkedTask): /app/<gid> opens that task after the first load; the open task stays in the
+   address (replaceState, no history entries) and closing it goes back to /app/. Off where the page is not under /app/ */
+const LINK_BASE = C.taskLinkBase(location.pathname);
+let linkPending = C.taskLinkOf(location.pathname);
+function setTaskUrl(t) {
+  const p = C.taskLinkPath(LINK_BASE, t && t.gid);
+  if (!p || location.pathname === p) return;
+  try { history.replaceState(history.state, '', p + location.search + location.hash); } catch (e) {}
+}
+function openLinkedTask() {
+  const l = linkPending; linkPending = null;
+  if (!l || l.page !== 'app') return;
+  const t = D.all().find(x => x.gid === l.gid && !x.deleted && L(x.list));
+  if (t) return openTask(t.id);
+  setTaskUrl(null);
+  toast(`Task #${l.gid} was not found, or you cannot see it.`);
+}
 /* card checkbox, swipe right and the menu's Mark done (web: the board card's Done button): C.doneBlock decides; refused -> a toast with the
    reason and the card back in place. TDData.markDone checks the same rule again */
 function markDone(id) {
@@ -1509,6 +1526,7 @@ function openTask(id, swap, draft) {
   const t = task(id); if (!t) return; const ro = roTask(t), CL = D.cardLayout, closed = isClosed(t);
   resetPicker('t');
   TS = { id: t.id, ro, tags: t.tags.slice(), map: new Map(D.links), mk: [], conflict: false, q0: t.q, q: (draft && draft.q) || t.q };
+  setTaskUrl(t); /* the address follows the open task: /app/<gid> (db/046) */
   const ids = navIds(t), i = ids.indexOf(t.id);
   $('#task-h').innerHTML = `Task <span class="badge q" data-q="${t.q}" style="vertical-align:middle;font-size:13px"><span class="vh">, quadrant </span>${QN[t.q]}</span>`;
   $('#task-pos').textContent = i >= 0 ? `${i + 1} of ${ids.length} in ${QN[t.q]}` : '';
@@ -1836,6 +1854,7 @@ async function leaveTask(verb, then) {
 }
 function tryCloseTask() { if (askRes) { const r = askRes; hideAsk(); r('stay'); return; } leaveTask('close', () => { resetPicker('t'); TS = null; closeDlg('dlg-task'); }); }
 function navTask(dir) { if (!TS || askRes) return; let b = $(dir < 0 ? '#t-prev' : '#t-next'); if (!navAlive(b.dataset.tid)) { refreshEdges(); b = $(dir < 0 ? '#t-prev' : '#t-next'); } if (b.hidden || b.disabled) return; const id = b.dataset.tid; leaveTask('go', () => openTask(id, true)); }
+$('#dlg-task').addEventListener('close', () => setTaskUrl(null));
 $('#dlg-task').addEventListener('cancel', e => { e.preventDefault(); tryCloseTask(); });
 $('#dlg-task').addEventListener('keydown', e => { if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); navTask(e.key === 'ArrowLeft' ? -1 : 1); } });
 /* a save that met someone else's change (TDData 'conflict'): their version is kept on the task; the sheet reopens with my text */
@@ -2412,6 +2431,7 @@ function matchQ(t, q) {
   q = String(q || '').trim().toLowerCase(); if (!q) return true;
   const r = q.replace(/^#/, '');
   if (/^\p{L}?\d+$/u.test(r)) { const m = r.match(/^(\p{L}?)(\d+)$/u); if (String(t.num) === m[2] && (!m[1] || (lname(t.list)[0] || '').toLowerCase() === m[1])) return true; }
+  if (/^\d+$/.test(r) && t.gid && String(t.gid) === r) return true; /* #<gid> (db/046) */
   const tags = t.tags.map(id => D.tagNames[id] || '').join(' ');
   return (plainT(t.title) + ' ' + plainT(t.notes) + ' ' + tags).toLowerCase().includes(q);
 }
@@ -3005,6 +3025,7 @@ async function doInstall() {
 }
 function afterLoad() {
   drawBadge(); drawNotices();
+  openLinkedTask();
   if (human() && C.welcomeDue(D.prefs)) setTimeout(() => { if (S.ready && !document.querySelector('dialog[open]')) welcome(); }, 400);
   installHint();
 }
@@ -3052,7 +3073,7 @@ async function part2Click(a, b) {
       /* a task of an archived list: not loaded with the board, read fresh and shown read only (card contract 7); no Continue button on the phone */
       const r = await D.archivedTask(id); if (!r.ok) { toast(r.err.message); break; }
       const x = r.task, list = mePage && mePage.rows ? mePage.rows.find(l => l.id === b.dataset.list) : null, v = C.cardView(x.notes, { check: C.checkCard(x), answerable: false });
-      $('#ro-h').textContent = '#' + x.num;
+      $('#ro-h').textContent = C.gidRef(x, '#' + x.num);
       $('#ro-body').innerHTML = `<div class="banner">${ic('lock')}<span>In the archived list ${esc(list ? list.name : '')}. Read only.</span></div><h3 style="margin:0 0 10px;font:600 17px/1.35 var(--ui)">${esc(plainT(x.title))}</h3>${v.blocks.length || v.links ? `<div class="md fmd">${C.cardViewHtml(v)}</div>` : '<p class="src">No description.</p>'}`;
       openDlg('dlg-ro'); break;
     }

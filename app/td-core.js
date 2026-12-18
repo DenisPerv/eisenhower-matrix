@@ -145,7 +145,7 @@
   function rowToTask(r) {
     const closed = CLOSED.includes(r.status);
     return {
-      id: r.id, list: r.list_id, num: r.num, qStored: r.quadrant || null, q: r.quadrant || null,
+      id: r.id, list: r.list_id, num: r.num, gid: gidOf(r), qStored: r.quadrant || null, q: r.quadrant || null,
       title: r.title, notes: r.body_md || '', tags: tagIdsOf(r), ownerId: r.owner_id || null,
       deadline: date(r.due_at), start: date(r.start_at), status: r.status || 'open',
       doneAt: closed ? date(r.completed_at || r.updated_at) : null,
@@ -1118,11 +1118,40 @@
   }
   // Google only: on a hosted origin (https, not localhost) a signed-out page goes to the public sign-in page with its own path as
   // next (signin.html accepts /board/ and /app/ only); file:// and localhost keep the Google button in place (null).
+  // A task link /board/<gid> or /app/<gid> (db/046) is a valid next too, so a deep link survives the sign-in.
   const SIGNIN_NEXT = ['/board/', '/app/'];
   function signinRedirect(origin, next) {
     const o = String(origin || '');
     if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o) || /^https:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(o)) return null;
-    return '/signin?next=' + (SIGNIN_NEXT.includes(next) ? next : '/board/');
+    return '/signin?next=' + (SIGNIN_NEXT.includes(next) || TASK_LINK_RE.test(String(next || '')) ? next : '/board/');
+  }
+  // ---- task links (db/046): items.gid is a global, never-changing number shown as #<gid>; /board/<gid> and /app/<gid> open the
+  // board or the app with that task's window open. A row without gid (046 not applied yet) has gid null: no link, the old ref shows.
+  const TASK_LINK_RE = /^\/(board|app)\/([1-9]\d{0,15})$/;
+  function gidOf(r) {
+    const g = r && r.gid;
+    if (g === null || g === undefined || g === '') return null;
+    const n = Number(g);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+  // a path -> { page: 'board' | 'app', gid } or null; a trailing slash is allowed (/board/12/)
+  function taskLinkOf(pathname) {
+    const m = String(pathname || '').replace(/(.)\/$/, '$1').match(TASK_LINK_RE);
+    return m ? { page: m[1], gid: Number(m[2]) } : null;
+  }
+  // the page's base path for links: '/board/' or '/app/' when the page runs under one (hosted or serve-local), else null (file://,
+  // the old root layout): then the address is never changed
+  function taskLinkBase(pathname) {
+    const m = String(pathname || '').match(/^\/(board|app)\//);
+    return m ? '/' + m[1] + '/' : null;
+  }
+  // the address for a task window: base + gid, or the base alone (no gid, or no task)
+  function taskLinkPath(base, gid) {
+    return base ? base + (gidOf({ gid }) ? String(gid) : '') : null;
+  }
+  // the ref people see: #<gid> when the row has one, else the old one (fallback(t), e.g. 'slug #num')
+  function gidRef(t, fallback) {
+    return t && gidOf(t) ? '#' + t.gid : fallback;
   }
   // the version switch: the board's account menu opens the phone app (/app/), the app's Me page opens the board (/board/), on the
   // same origin, so td.auth carries the session over. Hosted or localhost origins only; file:// (origin 'null') gets null and the
@@ -2053,7 +2082,7 @@
     rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
-    isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
+    isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
     ACCOUNTS_MAX, readAccounts, rememberAccount, accountFor,
     LIST_ROLES, TAG_LIST_ROLES, tagLabels, isMine, tagDiff, mergeTagRows, tagPollFilter, membershipActions, canEditTags, defaultAddList,
     ASSIGNEE_DEFAULT, isHomeosList, homeosAssigneeTag, assigneeOnListChange,

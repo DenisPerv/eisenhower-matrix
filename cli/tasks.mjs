@@ -26,7 +26,7 @@ const USAGE = `usage: node cli/tasks.mjs <command> [options]
 common: --env FILE  --as HANDLE (default homeos-agent)  --for HANDLE  --via CHANNEL (default script:tasks-cli)  --run-id ID  --json  --dry-run
 WHEN: YYYY-MM-DD (09:00) or YYYY-MM-DD HH:mm in ${TZ}, or ISO with an offset
 LIST: a slug, or OWNER/slug when two owners use the same slug (slugs are unique per owner)
-REF: LIST#num, a task by its list and number (backlog#12, maksym/backlog#12)
+REF: LIST#num, a task by its list and number (backlog#12, maksym/backlog#12), or #GID, its global number (#1042, db/046)
 TARGET: REF, --key KEY, or title words with exactly one match (open items; closed ones for reopen; --in LIST narrows;
         test lists _… only with --in); several matches are listed with exit 10 and nothing is written
 who: --owner and --notify take people's handles; maksym, anastasiia or shared in --tags set the owner instead (shared = none)
@@ -48,9 +48,9 @@ export const taskKey = (title, due, listSlug) => 'task:' + crypto.createHash('sh
 export const reminderKey = created => 'reminder:' + localStamp(created, TZ).minute;
 export function line(t, lists) {
   const l = lists[t.list] || {};
-  return [(l.name ? l.name[0].toUpperCase() : '?') + t.num, t.title, t.deadline ? localStamp(t.deadline, TZ).wall : '-', l.name || '?'].join(' · ');
+  return [(t.gid ? '#' + t.gid + ' ' : '') + (l.name ? l.name[0].toUpperCase() : '?') + t.num, t.title, t.deadline ? localStamp(t.deadline, TZ).wall : '-', l.name || '?'].join(' · ');
 }
-const asJson = (t, lists) => ({ ref: ((lists[t.list] || {}).name || '?')[0].toUpperCase() + t.num, id: t.id, title: t.title, due_at: t.deadline ? t.deadline.toISOString() : null,
+const asJson = (t, lists) => ({ ref: ((lists[t.list] || {}).name || '?')[0].toUpperCase() + t.num, gid: t.gid || null, id: t.id, title: t.title, due_at: t.deadline ? t.deadline.toISOString() : null,
   list: (lists[t.list] || {}).slug || null, quadrant: t.q, status: t.status, sort_key: t.sortKey });
 export function tagsOf(s) { return s ? [...new Set(String(s).split(',').map(x => x.trim()).filter(Boolean))] : []; }
 // who an item is for is never a tag (multi-user: tags are private per person): maksym or anastasiia → owner, shared or
@@ -92,6 +92,12 @@ export function parseRef(ref) {
   return { list: m[1], num: Number(m[2]) };
 }
 async function itemByRef(c, ls, ppl, ref) {
+  if (GID_RE.test(String(ref || ''))) {
+    const r = await c.rest('GET', `items?select=*&gid=eq.${String(ref).slice(1)}&deleted_at=is.null`);
+    if (!r.ok) throw new TdError(errorExit(r.err), r.err.message);
+    if (!r.json.length) throw new TdError(EXIT.error, 'task not found: ' + ref);
+    return r.json[0];
+  }
   const p = parseRef(ref), l = findList(ls, p.list, ppl);
   if (!l) throw new TdError(EXIT.error, 'list not found: ' + p.list);
   const r = await c.rest('GET', `items?select=id,num,list_id,title&list_id=eq.${l.id}&num=eq.${p.num}&deleted_at=is.null`);
@@ -144,10 +150,12 @@ async function insert(c, body, opts, ls) {
 }
 
 // ---- find, show, update, done, reopen, cancel (the rules of HomeOS /workitem-board-update after the tags round) ----
-const ITEM_SELECT = 'id,list_id,num,category,title,body_md,status,quadrant,urgent_pin,sort_key,due_at,start_at,owner_id,details,review_state,dedup_key,version,updated_at';
+// select=*: the row's gid (db/046) comes along once it exists, and a database without it still answers (never name gid in a select)
+const ITEM_SELECT = '*';
 const WRITABLE = ['task', 'reminder'];
 const CLOSED_ST = ['done', 'cancelled'];
 const REF_RE = /^.+#\d+$/;
+const GID_RE = /^#[1-9]\d{0,15}$/; // #<gid> (db/046)
 const NIL = '00000000-0000-0000-0000-000000000000';
 
 // the same screen as the database's assert_no_sensitive (db/002): card numbers (Luhn), IBANs, ID numbers. null = clean
@@ -198,12 +206,13 @@ function listRef(l, ls, ppl) {
   const twins = Object.values(ls).filter(x => x.slug === l.slug).length > 1;
   return twins ? `${(ppl[l.owner_id] || {}).handle || '?'}/${l.slug}` : l.slug;
 }
-const itemRef = (row, ls, ppl) => `${listRef(ls[row.list_id], ls, ppl)}#${row.num}`;
+// #<gid> (<list>#<num>) once the row has a gid (db/046), else <list>#<num>
+const itemRef = (row, ls, ppl) => { const old = `${listRef(ls[row.list_id], ls, ppl)}#${row.num}`; return row.gid ? `#${row.gid} (${old})` : old; };
 export function itemLine(row, ls, ppl) {
   const due = row.due_at ? ' · due ' + localStamp(new Date(row.due_at), TZ).wall : '';
   return `${itemRef(row, ls, ppl)} · ${row.category} · ${row.status} · ${row.title}${due}${row.quadrant ? ' · ' + row.quadrant : ''}`;
 }
-const rowJson = (row, ls, ppl) => ({ ref: itemRef(row, ls, ppl), id: row.id, list: (ls[row.list_id] || {}).slug || null, num: row.num, category: row.category,
+const rowJson = (row, ls, ppl) => ({ ref: itemRef(row, ls, ppl), id: row.id, list: (ls[row.list_id] || {}).slug || null, num: row.num, gid: row.gid || null, category: row.category,
   status: row.status, title: row.title, due_at: row.due_at || null, quadrant: row.quadrant || null, dedup_key: row.dedup_key || null, version: row.version });
 
 async function get(c, p, what) {
@@ -228,6 +237,9 @@ async function lookup(c, a, ls, ppl, { closed = false, all = false } = {}) {
   if (a.key !== undefined) {
     what = 'key ' + a.key;
     rows = await get(c, `items?select=${ITEM_SELECT}&dedup_key=eq.${encodeURIComponent(a.key)}&deleted_at=is.null`, 'read item');
+  } else if (GID_RE.test(words)) {
+    what = words;
+    rows = await get(c, `items?select=*&gid=eq.${words.slice(1)}&deleted_at=is.null`, 'read item');
   } else if (REF_RE.test(words)) {
     what = words;
     const p = parseRef(words), l = findList(ls, p.list, ppl);
@@ -237,7 +249,7 @@ async function lookup(c, a, ls, ppl, { closed = false, all = false } = {}) {
     what = `"${words}"`;
     rows = await search(c, ls, ppl, words, { closed, all, inList: a.in });
   }
-  return { rows: rows.filter(x => ls[x.list_id]), what, exact: a.key !== undefined || REF_RE.test(words) };
+  return { rows: rows.filter(x => ls[x.list_id]), what, exact: a.key !== undefined || REF_RE.test(words) || GID_RE.test(words) };
 }
 // the one item a command is about (TARGET): no match exit 1, several matches listed with exit 10; nothing written either way
 async function resolveTarget(c, a, ls, ppl, out, { closed = false } = {}) {

@@ -291,8 +291,9 @@
       clearAuth(); storeKind = stay ? 'local' : 'session'; saveRefresh(token, null); sessionProvider = 'google';
       return true;
     }
-    // web: goSignin. Hosted (https, not localhost): to /signin?next=/app/, with this page's Stay signed in; null elsewhere
-    const signinPage = () => C.signinRedirect(loc.origin, '/app/');
+    // web: goSignin. Hosted (https, not localhost): to /signin?next=/app/, with this page's Stay signed in; null elsewhere.
+    // A task link /app/<gid> (db/046) is next itself, so the same task opens after the sign-in
+    const signinPage = () => { const l = C.taskLinkOf(loc.pathname); return C.signinRedirect(loc.origin, l && l.page === 'app' ? '/app/' + l.gid : '/app/'); };
     function goSignin(stay) {
       const to = signinPage();
       if (!to) return null;

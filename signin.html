@@ -184,7 +184,9 @@ dd .opt{color:var(--ink3);font-weight:400}
   const backUrl = () => location.origin + '/signin';
   // where a let-in login goes: only these two pages of this host; anything else (another host, //host, another path) is /board/
   const NEXT_PAGES = ['/board/', '/app/', '/harness/', '/devices/'];   // /harness/: the Eisenhower Harness page (db/031); /devices/: HomeOS #203
-  const safeNext = v => (typeof v === 'string' && NEXT_PAGES.includes(v) ? v : '/board/');
+  // a task link (db/046) /board/<gid> or /app/<gid> is let through too, so the same task opens after the sign-in
+  const TASK_LINK = /^\/(board|app)\/[1-9]\d{0,15}$/;
+  const safeNext = v => (typeof v === 'string' && (NEXT_PAGES.includes(v) || TASK_LINK.test(v)) ? v : '/board/');
   // ?next= is read on arrival and kept in this tab, because the way back from Google carries no query
   function keepNext(href) {
     let u;
@@ -213,7 +215,7 @@ dd .opt{color:var(--ink3);font-weight:400}
     ss.del(NEXT_KEY);
     location.replace(to);
   }
-  window.TDSignin = { safeNext, backUrl, NEXT_PAGES, keepIntent, consultMode, telegramClaim, telegramDeepLink };
+  window.TDSignin = { safeNext, backUrl, NEXT_PAGES, TASK_LINK, keepIntent, consultMode, telegramClaim, telegramDeepLink };
   const CALLBACK_KEYS = ['code', 'error', 'error_code', 'error_description', 'state', 'access_token', 'refresh_token', 'expires_in', 'expires_at', 'token_type', 'provider_token', 'provider_refresh_token', 'type'];
   function readCallback(href) {
     let u;

@@ -25,6 +25,9 @@ test('sw: navigations under /app/ network-first; the desktop page and /request a
   assert.equal(W.cacheRule(ORIGIN + '/app/', ORIGIN, 'navigate'), 'navigate');
   assert.equal(W.cacheRule(ORIGIN + '/app/?code=abc', ORIGIN, 'navigate'), 'navigate');
   assert.equal(W.cacheRule(ORIGIN + '/app', ORIGIN, 'navigate'), 'navigate');
+  // a task link (db/046): network-first like the shell, offline the cached /app/ shell; never stored as the shell itself
+  assert.equal(W.cacheRule(ORIGIN + '/app/123', ORIGIN, 'navigate'), 'navigate');
+  assert.equal(W.shellUrl(ORIGIN + '/app/123'), false);
   assert.equal(W.cacheRule(ORIGIN + '/', ORIGIN, 'navigate'), 'skip');
   assert.equal(W.cacheRule(ORIGIN + '/request', ORIGIN, 'navigate'), 'skip');
 });
