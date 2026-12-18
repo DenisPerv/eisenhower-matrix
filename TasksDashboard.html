@@ -1807,7 +1807,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   function rowToTask(r) {
     const closed = CLOSED.includes(r.status);
     return {
-      id: r.id, list: r.list_id, num: r.num, qStored: r.quadrant || null, q: r.quadrant || null,
+      id: r.id, list: r.list_id, num: r.num, gid: gidOf(r), qStored: r.quadrant || null, q: r.quadrant || null,
       title: r.title, notes: r.body_md || '', tags: tagIdsOf(r), ownerId: r.owner_id || null,
       deadline: date(r.due_at), start: date(r.start_at), status: r.status || 'open',
       doneAt: closed ? date(r.completed_at || r.updated_at) : null,
@@ -2780,11 +2780,40 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
   // Google only: on a hosted origin (https, not localhost) a signed-out page goes to the public sign-in page with its own path as
   // next (signin.html accepts /board/ and /app/ only); file:// and localhost keep the Google button in place (null).
+  // A task link /board/<gid> or /app/<gid> (db/046) is a valid next too, so a deep link survives the sign-in.
   const SIGNIN_NEXT = ['/board/', '/app/'];
   function signinRedirect(origin, next) {
     const o = String(origin || '');
     if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(o) || /^https:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(o)) return null;
-    return '/signin?next=' + (SIGNIN_NEXT.includes(next) ? next : '/board/');
+    return '/signin?next=' + (SIGNIN_NEXT.includes(next) || TASK_LINK_RE.test(String(next || '')) ? next : '/board/');
+  }
+  // ---- task links (db/046): items.gid is a global, never-changing number shown as #<gid>; /board/<gid> and /app/<gid> open the
+  // board or the app with that task's window open. A row without gid (046 not applied yet) has gid null: no link, the old ref shows.
+  const TASK_LINK_RE = /^\/(board|app)\/([1-9]\d{0,15})$/;
+  function gidOf(r) {
+    const g = r && r.gid;
+    if (g === null || g === undefined || g === '') return null;
+    const n = Number(g);
+    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  }
+  // a path -> { page: 'board' | 'app', gid } or null; a trailing slash is allowed (/board/12/)
+  function taskLinkOf(pathname) {
+    const m = String(pathname || '').replace(/(.)\/$/, '$1').match(TASK_LINK_RE);
+    return m ? { page: m[1], gid: Number(m[2]) } : null;
+  }
+  // the page's base path for links: '/board/' or '/app/' when the page runs under one (hosted or serve-local), else null (file://,
+  // the old root layout): then the address is never changed
+  function taskLinkBase(pathname) {
+    const m = String(pathname || '').match(/^\/(board|app)\//);
+    return m ? '/' + m[1] + '/' : null;
+  }
+  // the address for a task window: base + gid, or the base alone (no gid, or no task)
+  function taskLinkPath(base, gid) {
+    return base ? base + (gidOf({ gid }) ? String(gid) : '') : null;
+  }
+  // the ref people see: #<gid> when the row has one, else the old one (fallback(t), e.g. 'slug #num')
+  function gidRef(t, fallback) {
+    return t && gidOf(t) ? '#' + t.gid : fallback;
   }
   // the version switch: the board's account menu opens the phone app (/app/), the app's Me page opens the board (/board/), on the
   // same origin, so td.auth carries the session over. Hosted or localhost origins only; file:// (origin 'null') gets null and the
@@ -3715,7 +3744,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
-    isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
+    isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
     ACCOUNTS_MAX, readAccounts, rememberAccount, accountFor,
     LIST_ROLES, TAG_LIST_ROLES, tagLabels, isMine, tagDiff, mergeTagRows, tagPollFilter, membershipActions, canEditTags, defaultAddList,
     ASSIGNEE_DEFAULT, isHomeosList, homeosAssigneeTag, assigneeOnListChange,
@@ -3772,6 +3801,24 @@ const AUTH_KEY = 'td.auth', ACCOUNTS_KEY = 'td.accounts', EMAILS_KEY = 'td.email
 // Google only (2026-10-30): on a hosted origin (https, not localhost) a signed-out page goes to /signin?next=/board/.
 const HOSTED = C.isHostedOrigin(location.origin);
 const SIGNIN_PAGE = C.signinRedirect(location.origin, '/board/');
+// task links (db/046): /board/<gid> opens that task's window after the first load; the open window's task is kept in the address
+// (replaceState, no history entries) and closing it goes back to /board/. LINK_BASE null (file://, the old root layout): no address changes
+const LINK_BASE = C.taskLinkBase(location.pathname);
+let linkPending = C.taskLinkOf(location.pathname);
+function setTaskUrl(t) {
+  const p = C.taskLinkPath(LINK_BASE, t && t.gid);
+  if (!p || location.pathname === p) return;
+  try { history.replaceState(history.state, '', p + location.search + location.hash); } catch (e) {}
+}
+// after a load: the linked task's window, or the board and a toast when this login cannot see that number
+function openLinkedTask() {
+  const l = linkPending; linkPending = null;
+  if (!l || l.page !== 'board') return;
+  const t = tasks.find(x => x.gid === l.gid && !x.deleted && LIST[x.list]);
+  if (t) return openTask(t.id);
+  setTaskUrl(null);
+  toast('Task #' + l.gid + ' was not found, or you cannot see it.');
+}
 // the privacy line under sign-in; the phone app (app/index.html) has the same words (twin rule)
 const PRIVACY = 'We store your email, name and the items you create. Only people you share a list with see them. To delete your account, write to md.solutions.homeos@gmail.com.';
 const PRIVACY_HREF = HOSTED ? '/privacy' : 'privacy.html';
@@ -3799,7 +3846,7 @@ const overdue = t => t.deadline && t.deadline < TODAY;
 const upcoming = t => t.start && t.start > TODAY;
 const soon = t => C.dueSoon(t, settings, TODAY.getTime()); // round 3: less than threshold % of the urgency window left
 const inList = t => st.list === 'all' || t.list === st.list;
-const refText = t => initial(t.list) + t.num;
+const refText = t => C.gidRef(t, initial(t.list) + t.num); // #<gid> (db/046) once the row has one
 const ref = t => esc(refText(t)); // escaped: the initial comes from a list name
 const rel = t => { if (!t.deadline) return 'no date'; const n = Math.round((t.deadline - TODAY) / DAY); return n < 0 ? (-n) + ' d overdue' : n === 0 ? 'due today' : 'due in ' + n + ' d'; };
 const esc = s => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -3997,7 +4044,9 @@ function showSignIn(msg, prefill) {
 // to the public sign-in page; it comes back to /board/ with its session in sessionStorage (takeSignin)
 function goSignin(stay) {
   ss.set(C.SIGNIN_STAY_KEY, stay === false ? '0' : '1');
-  location.replace(SIGNIN_PAGE);
+  // a task link (/board/<gid>) goes along as next, so the same task opens after the sign-in
+  const link = C.taskLinkOf(location.pathname);
+  location.replace(link ? C.signinRedirect(location.origin, '/board/' + link.gid) : SIGNIN_PAGE);
 }
 // back from /signin (same tab): its refresh token becomes td.auth, as "Stay signed in" said there; the key is deleted at once,
 // so a token that no longer works sends the visitor to an empty /signin, never round in a loop
@@ -4284,6 +4333,7 @@ async function loadAll() {
   flushAll();
   if (C.welcomeDue({ welcomeVersion }) && me.kind === 'human') showWelcome();
   drawNotices();
+  openLinkedTask();
 }
 function loadFailed(r) {
   if (!session) return; // the form is already up
@@ -5338,7 +5388,7 @@ function deckOpen() {
     live.textContent = (k === 'next' ? 'Last' : 'First') + ' task in ' + c.q + ' ' + QN[c.q] + '.';
   });
   addEventListener('resize', () => { if (!pending) layout(); }, { signal: dac.signal });
-  d.addEventListener('close', () => { const t0 = d.querySelector('.toast'); if (t0) document.body.append(t0); /* a toast shown in the window outlives it */ const c = deck.cur; pending = null; anim.forEach(a => a.cancel()); dac.abort(); if (c) c.ac.abort(); d.remove(); DECK = null; if (c && c.onClose) c.onClose(); });
+  d.addEventListener('close', () => { const t0 = d.querySelector('.toast'); if (t0) document.body.append(t0); /* a toast shown in the window outlives it */ const c = deck.cur; pending = null; anim.forEach(a => a.cancel()); dac.abort(); if (c) c.ac.abort(); d.remove(); DECK = null; setTaskUrl(null); if (c && c.onClose) c.onClose(); });
   return deck;
 }
 // the task's Autonomy (T14): set_autonomy with the mode the window showed; the row's columns come back on the next poll, so the local
@@ -5535,6 +5585,7 @@ function openTask(id, quad, opts) {
   const deck = deckOpen(), dlg = deck.card, ac = new AbortController(), sig = { signal: ac.signal };
   if (deck.cur) deck.cur.ac.abort();
   const here = deck.cur = { ac, nav, isNew: !t, q: t ? t.q : null, id: t ? t.id : null, order, leave: () => {}, onClose: null, refresh: () => {} };
+  setTaskUrl(t); // the address follows the window's task (/board/<gid>); a new task or a row without gid: /board/
   // the carousel follows the data (2026-11-07): after a poll or a write while this window is open (redrawSoon) the neighbours are
   // computed again (C.deckNav), so a task closed or deleted elsewhere is never the previous or next target, copy or dot. This task
   // itself closed or deleted elsewhere: a notice, and the person's edits stay in the window
@@ -6218,7 +6269,7 @@ async function openArchivedTask(id, list, opener) {
   const t = C.rowToTask(r.json[0]), view = C.cardView(t.notes, { check: C.checkCard(t), answerable: false }), cont = continueHtml(t, list && list.slug);
   dialogShell('<form method="dialog" class="ro-task"><div class="tk-head"><div class="tk-tl"><h2 class="tk-h">Task</h2>' + cont + '</div></div><p class="note">In the archived list ' + esc(list ? list.name : '') + '. Read only.</p>' +
     '<div class="flabel">Title</div><div class="ro-title">' + mdInline(t.title) + '</div>' +
-    '<div class="fbar"><p class="fwho"><span class="fref">' + esc((list ? list.slug + ' ' : '') + '#' + t.num) + '</span></p></div>' +
+    '<div class="fbar"><p class="fwho"><span class="fref">' + esc(C.gidRef(t, (list ? list.slug + ' ' : '') + '#' + t.num)) + '</span></p></div>' +
     '<div class="flabel">Description</div>' + (view.blocks.length || view.links ? '<div class="md fmd">' + C.cardViewHtml(view) + '</div>' : '<p class="n">No description</p>') +
     '<div class="actions"><span class="sp"></span><button value="cancel" autofocus>Close</button></div></form>', opener);
 }

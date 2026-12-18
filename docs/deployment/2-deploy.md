@@ -75,7 +75,15 @@ Run from the HomeOS root on the machine with the tokens. `--project` picks the f
    ```
    /request /signin 301
    / /board/ 302
+   /app/manifest.webmanifest /app/manifest.webmanifest 200
+   /app/sw.js /app/sw.js 200
+   /app/td-core.js /app/td-core.js 200
+   /app/td-data.js /app/td-data.js 200
+   /board/:gid /board/ 200
+   /app/:gid /app/ 200
    ```
+
+   The last two are the task links (`db/046`): `/board/<gid>` and `/app/<gid>` are rewrites to the page, which opens that task. A placeholder matches one segment, so `/board/`, `/app/` and `/app/icons/…` are untouched; Pages applies `_redirects` before static assets, so the phone app's one-segment files are passed through by name first (the list follows the release's `app/` files). The rewritten paths get the page's own CSP through the `/board/*` and `/app/*` rules below. A release without `app/` gets only the board line.
 
 4. **Generate `_headers`.** Each path gets its own CSP. The hashes are the sha256 of the body of each inline `<script>` (base64, `'sha256-…'`, line endings LF; `--dry-run` prints them per page). `connect-src` on the app host is the `supabaseUrl` from the config. The common lines (`COMMON` below) are one constant in the script:
 

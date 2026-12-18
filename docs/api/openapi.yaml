@@ -605,6 +605,7 @@ components:
         id: { type: string, format: uuid }
         list_id: { type: string, format: uuid }
         num: { type: integer }
+        gid: { type: integer, format: int64, readOnly: true, description: "db/046: global task number, unique, never changes; shown as #<gid>, links /board/<gid> and /app/<gid>. Set by the database, never written" }
         title: { type: string }
         body_md: { type: [string, "null"] }
         category: { type: string }

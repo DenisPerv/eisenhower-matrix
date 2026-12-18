@@ -97,6 +97,11 @@ test('signed out on a hosted origin: goSignin goes to /signin?next=/app/ with th
   assert.equal(d.goSignin(false), '/signin?next=/app/');
   assert.deepEqual(went, ['/signin?next=/app/']);
   assert.equal(d.opts.storage.session.getItem('td.signin.stay'), '0');
+  // a task link /app/<gid> (db/046) goes along as next; a board link on the app page does not
+  const g = make(fakeSupabase([]), { location: { origin: 'https://eisenhower-agentic-planner-app.pages.dev', href: 'x', pathname: '/app/77', replace: () => {} } });
+  assert.equal(g.signinPage(), '/signin?next=/app/77');
+  const b = make(fakeSupabase([]), { location: { origin: 'https://eisenhower-agentic-planner-app.pages.dev', href: 'x', pathname: '/board/77', replace: () => {} } });
+  assert.equal(b.signinPage(), '/signin?next=/app/');
   for (const origin of ['http://localhost:8788', 'http://127.0.0.1:8788', 'https://localhost', 'null', '']) {
     const e = make(fakeSupabase([]), { location: { origin, href: origin + '/app/', pathname: '/app/', replace: u => went.push(u) } });
     assert.equal(e.signinPage(), null, origin);

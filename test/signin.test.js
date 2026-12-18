@@ -61,6 +61,10 @@ test('next: only /board/, /app/, /harness/ and /devices/; anything else, another
   assert.equal(safeNext('/harness/'), '/harness/');
   assert.equal(safeNext('/board/'), '/board/');
   assert.equal(safeNext('/app/'), '/app/');
+  // task links (db/046)
+  assert.equal(safeNext('/board/42'), '/board/42');
+  assert.equal(safeNext('/app/1234567'), '/app/1234567');
+  for (const bad of ['/board/0', '/board/042', '/board/42/', '/app/1x', '/harness/5', '/board/12345678901234567', '//board/1']) assert.equal(safeNext(bad), '/board/', bad);
   for (const bad of ['//evil.example', '//evil.example/app/', 'https://evil.example/app/', `${ORIGIN}/app/`, '/app', '/board', '/app/x', '/board/../x',
     '/\\evil.example', 'javascript:alert(1)', '', null, undefined, 42, ['/app/']])
     assert.equal(safeNext(bad), '/board/', String(bad));
