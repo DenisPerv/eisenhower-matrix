@@ -233,6 +233,14 @@
     return Object.keys(b).map(function (k) { return { t: Number(k), v: b[k] }; }).sort(function (a, c) { return a.t - c.t; });
   }
 
+  // too little to draw: fewer than 2 points, or for energy (a counter) fewer than 2 non-zero values - all zeros means nothing measured yet
+  function tooFew(points, metric) {
+    var vals = (points || []).map(function (p) { return typeof p === 'number' ? p : p.v; }).filter(function (v) { return v != null && !isNaN(v); });
+    if (vals.length < 2) return true;
+    return (metric === 'energy_kwh' || metric === 'energy') && vals.filter(function (v) { return Math.abs(v) > 1e-9; }).length < 2;
+  }
+  // the points of a series (bars or line points), flat
+  function flatPoints(s) { return s.kind === 'bars' ? s.bars : s.segments.reduce(function (a, sg) { return a.concat(sg); }, []); }
   // the number of drawn points of a series (bars or line points)
   function pointCount(s) { return s.kind === 'bars' ? s.bars.length : s.segments.reduce(function (a, sg) { return a + sg.length; }, 0); }
 
@@ -550,7 +558,7 @@
     validateCommand: validateCommand, commandFinal: commandFinal, heatmap: heatmap,
     allBucket: allBucket, timeTicks: timeTicks, heading: heading, PRESETS: PRESETS, AGGS: AGGS, BUCKETS: BUCKETS, COMPARES: COMPARES, availableMetrics: availableMetrics,
     builderDefaults: builderDefaults, cleanSelection: cleanSelection, period: period, autoBucket: autoBucket, bucketStart: bucketStart, hourValues: hourValues, aggregate: aggregate,
-    chartsByUnit: chartsByUnit, prefsKey: prefsKey, mergePrefs: mergePrefs, hasMetric: hasMetric, yScale: yScale, dayProfile: dayProfile, energyFromPower: energyFromPower, pointCount: pointCount };
+    chartsByUnit: chartsByUnit, prefsKey: prefsKey, mergePrefs: mergePrefs, hasMetric: hasMetric, yScale: yScale, dayProfile: dayProfile, energyFromPower: energyFromPower, pointCount: pointCount, tooFew: tooFew, flatPoints: flatPoints };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DevicesData = api;
 })(typeof window !== 'undefined' ? window : this);

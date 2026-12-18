@@ -202,3 +202,7 @@ button.act:disabled { opacity: .5; cursor: progress; }
 
 .builder, .builder > *, .summary, .chart { min-width: 0; }
 .seg { max-width: 100%; }
+
+.chart svg text { font-size: 11px; }
+.chart .empty { font-size: 13px; }
+@media (max-width: 600px) { .legend { font-size: .85rem; } .chart { padding: 12px 10px 6px; } }

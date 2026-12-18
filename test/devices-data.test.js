@@ -341,3 +341,13 @@ test('small multiples: the same unit at very different sizes gets its own chart'
   const c = DD.chartsByUnit({ lines: [line('co2_ppm', 'ppm', 400), line('voc_ppm', 'ppm', 0.1), line('temperature_c', '°C', 20), line('setpoint_c', '°C', 21)] });
   assert.deepEqual(c.map((x) => x.metrics.join('+')), ['co2_ppm', 'voc_ppm', 'temperature_c+setpoint_c']);
 });
+
+test('too few to draw: under 2 points; energy that is all zeros or has under 2 non-zero values', () => {
+  assert.ok(DD.tooFew([], 'temperature_c')); assert.ok(DD.tooFew([{ t: 1, v: 20 }], 'temperature_c'));
+  assert.ok(!DD.tooFew([{ v: 0 }, { v: 0 }], 'valve_pct'), 'a closed valve is a real 0');
+  assert.ok(DD.tooFew([{ v: 0 }, { v: 0 }, { v: 0 }], 'energy_kwh'));
+  assert.ok(DD.tooFew([0, 0.4, 0], 'energy_kwh'));
+  assert.ok(!DD.tooFew([0, 0.4, 0.2], 'energy_kwh'));
+  assert.deepEqual(DD.flatPoints({ kind: 'line', segments: [[{ v: 1 }], [{ v: 2 }]] }).map((p) => p.v), [1, 2]);
+  assert.deepEqual(DD.flatPoints({ kind: 'bars', bars: [{ v: 3 }] }).map((p) => p.v), [3]);
+});
