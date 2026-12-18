@@ -10,7 +10,7 @@
   var DD = window.DevicesData, W = window, doc = document;
   var AUTH_KEY = 'td.devices.auth', BY_KEY = 'td.devices.by';
   var TZ = 'Europe/Lisbon';
-  var CFG = null, session = null, data = null, now = Date.now(), mode = null;
+  var CFG = null, session = null, data = null, now = Date.now(), mode = null, prefs = {}, prefsKey = DD.prefsKey(null);
   var store = function (s) { try { return s(); } catch (e) { return null; } };
   var ls = { get: function (k) { return store(function () { return localStorage.getItem(k); }); }, set: function (k, v) { store(function () { localStorage.setItem(k, v); }); }, del: function (k) { store(function () { localStorage.removeItem(k); }); } };
   var main = doc.getElementById('main');
@@ -115,7 +115,7 @@
     doc.title = 'Home devices';
     main.textContent = '';
     var bar = el('div', 'toolbar');
-    bar.appendChild(segBtns('Group devices by', [['room', 'Room'], ['type', 'Type']], by, function (b) { ls.set(BY_KEY, b); setHash('#by=' + b); }));
+    bar.appendChild(segBtns('Group devices by', [['room', 'Room'], ['type', 'Type']], by, function (b) { ls.set(BY_KEY, b); remember({ by: b }); setHash('#by=' + b); }));
     main.appendChild(bar);
     if (!groups.length) { main.appendChild(el('p', 'state', 'No devices in the store yet. They appear after the collector\'s first run.')); return; }
     groups.forEach(function (g) {
@@ -179,7 +179,7 @@
   function deviceView(id, range) {
     var d = devById(id);
     main.textContent = '';
-    var back = el('a', 'back', '← All devices'); back.href = '#'; main.appendChild(back);
+    var back = el('a', 'back', '← All devices'); back.href = '#tab=devices'; main.appendChild(back);
     if (!d) { main.appendChild(el('p', 'state', 'This device is not in the store.')); return; }
     doc.title = d.name + ' · Home devices';
     var off = DD.isOffline(d, now), seen = d.last_seen_at ? Date.parse(d.last_seen_at) : null;
@@ -195,15 +195,36 @@
 
     var charts = el('div', 'charts'), last = DD.latest(data.readings, d.id), tm = targetMetric(d.id);
     var marks = runsFor(d).map(function (x) { return { t: Date.parse(x.started_at), ok: x.ok, text: stamp(Date.parse(x.started_at)) + ' · automation "' + x.rule + '" ' + (x.ok === true ? 'done' : x.ok === false ? 'failed' : 'running') }; });
-    DD.metricsOf(data.readings, data.readings_hourly, d.id).forEach(function (m) {
+    var metricsHere = DD.metricsOf(data.readings, data.readings_hourly, d.id);
+    metricsHere.forEach(function (m) {
       if (m === tm && DD.isHeater(d)) return;   // drawn as the target line on the temperature chart
       var s = DD.series(rowsOf(data.readings, d.id, m), rowsOf(data.readings_hourly, d.id, m), d, m, range, now);
       var tgt = (m === 'temperature_c' && tm) ? DD.series(rowsOf(data.readings, d.id, tm), rowsOf(data.readings_hourly, d.id, tm), d, tm, range, now) : null;
       if (tgt) { tgt.from = s.from; }
-      charts.appendChild(chart(m, s, range, off ? null : last[m], { target: tgt, runs: marks }));
+      if (m === 'energy_kwh' && DD.tooFew(DD.flatPoints(s), m)) estimateEnergy(d, s, range);
+      charts.appendChild(chart(m, s, range, off ? null : last[m], { target: tgt, runs: marks, since: firstSeen(d.id, m) }));
     });
+    if (DD.isPlug(d) && metricsHere.indexOf('energy_kwh') < 0 && metricsHere.indexOf('power_w') >= 0) {
+      var es = { kind: 'bars', step: range === 'day' ? 3600000 : 86400000, bars: [], segments: [], from: 0, to: now, unit: 'kWh' };
+      es.from = DD.series(rowsOf(data.readings, d.id, 'power_w'), rowsOf(data.readings_hourly, d.id, 'power_w'), d, 'power_w', range, now).from;
+      estimateEnergy(d, es, range);
+      charts.appendChild(chart('energy_kwh', es, range, null, { runs: marks, since: firstSeen(d.id, 'power_w') }));
+    }
     main.appendChild(charts);
     main.appendChild(deviceAutomations(d));
+  }
+  // the first time a value of a device was stored (raw or hourly), for "Collecting since"
+  function firstSeen(id, m) {
+    var t = null;
+    rowsOf(data.readings, id, m).forEach(function (r) { var x = Date.parse(r.measured_at); if (t == null || x < t) t = x; });
+    rowsOf(data.readings_hourly, id, m).forEach(function (r) { var x = Date.parse(r.hour); if (t == null || x < t) t = x; });
+    return t;
+  }
+  // a socket whose energy counter has too little history: kWh from its power readings (marked "estimated from power")
+  function estimateEnergy(d, s, range) {
+    var size = range === 'day' ? 3600000 : 86400000;
+    var bars = DD.energyFromPower(rowsOf(data.readings, d.id, 'power_w'), rowsOf(data.readings_hourly, d.id, 'power_w'), size, s.from, now);
+    if (!DD.tooFew(bars, 'energy_kwh')) { s.bars = bars; s.step = size; s.empty = false; s.estimated = true; }
   }
   function deviceAutomations(d) {
     var sec = el('section', 'block'), h = el('h2', null, 'Automations for this device'); h.id = 'dev-auto'; sec.setAttribute('aria-labelledby', 'dev-auto'); sec.appendChild(h);
@@ -280,36 +301,46 @@
   // ---------- charts ----------
   function tickFmt(t, range) { var p = parts(t); return range === 'day' ? p.hour + ':' + p.minute : range === 'year' || range === 'all' ? ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+p.month - 1] + (range === 'all' ? ' ' + p.year.slice(2) : '') : p.day + '/' + p.month; }
   function niceTicks(lo, hi, n) {
-    if (lo === hi) { lo -= 1; hi += 1; }
+    if (!isFinite(lo) || !isFinite(hi)) { lo = 0; hi = 1; }
+    if (hi - lo < 1e-6 * Math.max(1, Math.abs(lo), Math.abs(hi))) { var mid = (lo + hi) / 2, pad = Math.max(1, Math.abs(mid) * 0.05); lo = mid - pad; hi = mid + pad; }
     var span = hi - lo, step = Math.pow(10, Math.floor(Math.log10(span / n))), err = span / n / step;
     step *= err >= 7.5 ? 10 : err >= 3 ? 5 : err >= 1.5 ? 2 : 1;
     var a = Math.floor(lo / step) * step, b = Math.ceil(hi / step) * step, out = [];
-    for (var v = a; v <= b + step / 2; v += step) out.push(+v.toFixed(6));
+    for (var v = a, i = 0; v <= b + step / 2 && i < 60; v += step, i++) out.push(+v.toFixed(6));
     return out;
   }
-  function frame(svg, s, range, lo, hi, info, Wd, Ht, L, R, T, B) {
-    var pw = Wd - L - R, ph = Ht - T - B, ticks = niceTicks(lo, hi, 4); lo = ticks[0]; hi = ticks[ticks.length - 1];
+  // a chart's drawing width: its normal width, or the screen's on a phone, so 11 px text stays 11 px
+  function plotW(def) { var w = (main && main.clientWidth) || def; return Math.round(Math.min(def, Math.max(300, w - 34))); }
+  var clipN = 0;
+  function frame(svg, s, range, lo, hi, info, Wd, Ht, L, R, T, B, metric) {
+    var pw = Wd - L - R, ph = Ht - T - B, ys = metric ? DD.yScale(metric, lo, hi) : null, ticks = ys ? ys.ticks : niceTicks(lo, hi, 4), every = ys ? ys.labelEvery : 1;
+    lo = ticks[0]; hi = ticks[ticks.length - 1];
     var x = function (t) { return L + (t - s.from) / ((s.to - s.from) || 1) * pw; }, y = function (v) { return T + ph - (v - lo) / (hi - lo || 1) * ph; };
     var g = sv('g', { class: 'grid' }), ax = sv('g', { class: 'axis' });
-    ticks.forEach(function (v) {
-      g.appendChild(sv('line', { x1: L, x2: Wd - R, y1: y(v), y2: y(v) }));
+    ticks.forEach(function (v, i) {
+      g.appendChild(sv('line', { x1: L, x2: Wd - R, y1: y(v), y2: y(v), class: i % every ? 'minor' : '' }));
+      if (i % every) return;
       var t = sv('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }); t.textContent = info && info.bool ? Math.round(v * 100) + '%' : String(v); ax.appendChild(t);
     });
-    var nT = range === 'day' ? 6 : range === 'week' ? 7 : range === 'month' ? 5 : 6;
-    for (var i = 0; i <= nT; i++) {
-      var tt = s.from + (s.to - s.from) * i / nT, tx = sv('text', { x: x(tt), y: Ht - 6, 'text-anchor': i === 0 ? 'start' : i === nT ? 'end' : 'middle' });
-      tx.textContent = tickFmt(tt, range); ax.appendChild(tx);
-    }
+    DD.timeTicks(s.from, s.to, Math.max(3, Math.floor(pw / 90))).forEach(function (k) {
+      var px = x(k.t); if (px < L - 1 || px > Wd - R + 1) return;
+      g.appendChild(sv('line', { x1: px, x2: px, y1: T, y2: T + ph, class: 'vgrid' }));
+      var tx = sv('text', { x: Math.min(Math.max(px, L + 14), Wd - R - 14), y: Ht - 6, 'text-anchor': 'middle' }); tx.textContent = k.label; ax.appendChild(tx);
+    });
     svg.appendChild(g); svg.appendChild(ax);
-    return { x: x, y: y, pw: pw, ph: ph };
+    var id = 'clip' + (++clipN), cp = sv('clipPath', { id: id }); cp.appendChild(sv('rect', { x: L, y: T - 2, width: pw, height: ph + 4 }));
+    var defs = sv('defs', {}); defs.appendChild(cp); svg.appendChild(defs);
+    var plot = sv('g', { 'clip-path': 'url(#' + id + ')' }); svg.appendChild(plot);
+    return { x: x, y: y, pw: pw, ph: ph, plot: plot };
   }
   function chart(metric, s, range, cur, opt) {
     opt = opt || {};
-    var info = DD.metricInfo(metric), box = el('section', 'chart'), name = s.kind === 'bars' ? (range === 'day' ? 'Energy per hour' : 'Energy per day') : info.label;
+    var info = DD.metricInfo(metric), box = el('section', 'chart');
+    var name = s.kind === 'bars' ? (range === 'day' ? 'Energy per hour' : 'Energy per day') + (s.estimated ? ', estimated from power' : '') : info.label;
     var hid = 'c-' + metric; box.setAttribute('aria-labelledby', hid);
-    var h = el('h3', null, name + (s.unit ? ' (' + s.unit + ')' : info.bool ? ' (share of time)' : '')); h.id = hid; box.appendChild(h);
+    var h = el('h3', null, s.kind === 'bars' ? name + ' (kWh)' : info.bool ? info.label + ' (share of time)' : DD.heading(metric)); h.id = hid; box.appendChild(h);
     box.appendChild(el('div', 'now', cur ? 'Now ' + DD.format(metric, cur.value) : 'No current value'));
-    var Wd = 560, Ht = 200, L = 44, R = 10, T = 10, B = 24;
+    var Wd = plotW(560), Ht = 200, L = 44, R = 10, T = 10, B = 24;
     var svg = sv('svg', { viewBox: '0 0 ' + Wd + ' ' + Ht, role: 'img', 'aria-label': name + ', ' + range + '. The table below lists the values.' });
     var vals = [], tgt = opt.target && !opt.target.empty ? opt.target : null;
     if (s.kind === 'bars') s.bars.forEach(function (b) { vals.push(b.v); });
@@ -317,15 +348,20 @@
     if (tgt) tgt.segments.forEach(function (sg) { sg.forEach(function (p) { vals.push(p.v); }); });
     if (info.bool) vals = [0, 1];
     var lo = s.kind === 'bars' || info.bool ? 0 : Math.min.apply(null, vals.length ? vals : [0]), hi = Math.max.apply(null, vals.length ? vals : [1]);
-    var f = frame(svg, s, range, lo, hi, info, Wd, Ht, L, R, T, B), x = f.x, y = f.y, ph = f.ph, pw = f.pw;
-    var marks = [], legend = [];
-    if (s.empty) {
-      var e = sv('text', { class: 'empty', x: L + pw / 2, y: T + ph / 2, 'text-anchor': 'middle' }); e.textContent = 'No data in this range'; svg.appendChild(e);
+    var f = frame(svg, s, range, lo, hi, info, Wd, Ht, L, R, T, B, metric), x = f.x, y = f.y, ph = f.ph, pw = f.pw, P = f.plot;
+    var marks = [], legend = [], few = DD.tooFew(DD.flatPoints(s), s.kind === 'bars' ? 'energy_kwh' : metric);
+    if (few) {
+      var e = sv('text', { class: 'empty', x: L + pw / 2, y: T + ph / 2 - 8, 'text-anchor': 'middle' });
+      e.textContent = opt.since ? 'Collecting since ' + stamp(opt.since).slice(0, 10) + ';' : 'No data in this range yet;';
+      var e2 = sv('text', { class: 'empty', x: L + pw / 2, y: T + ph / 2 + 12, 'text-anchor': 'middle' }); e2.textContent = 'data appears once the agent runs.';
+      svg.appendChild(e); svg.appendChild(e2);
+      if (s.kind === 'bars') s.bars.forEach(function (b) { marks.push({ t: b.t, v: b.v, text: stamp(b.t) + ' · ' + b.v.toFixed(2) + ' kWh' }); });
+      else s.segments.forEach(function (sg) { sg.forEach(function (p) { svg.appendChild(sv('circle', { class: 'dot', cx: x(p.t), cy: y(p.v), r: 3 })); marks.push({ t: p.t, v: p.v, text: stamp(p.t) + ' · ' + DD.format(metric, p.v) }); }); });
     } else if (s.kind === 'bars') {
       var bw = Math.max(1, x(s.from + s.step) - x(s.from) - 2);
       s.bars.forEach(function (b) {
         var bx = x(b.t) + 1, by = y(b.v), r = sv('rect', { class: 'bar', x: Math.max(L, bx), y: by, width: bw, height: Math.max(0, y(0) - by), rx: Math.min(2, bw / 2) });
-        svg.appendChild(r); marks.push({ t: b.t + s.step / 2, v: b.v, text: (range === 'day' ? stamp(b.t) : stamp(b.t).slice(0, 10)) + ' · ' + b.v.toFixed(2) + ' kWh' });
+        P.appendChild(r); marks.push({ t: b.t + s.step / 2, v: b.v, text: (range === 'day' ? stamp(b.t) : stamp(b.t).slice(0, 10)) + ' · ' + b.v.toFixed(2) + ' kWh' });
       });
     } else {
       var hasBand = s.segments.some(function (sg) { return sg.some(function (p) { return p.min != null && p.max !== p.min; }); });
@@ -333,17 +369,17 @@
       s.segments.forEach(function (sg) {
         if (hasBand && !info.bool && sg.length > 1) {
           var up = sg.map(function (p) { return x(p.t).toFixed(1) + ',' + y(p.max).toFixed(1); }), dn = sg.slice().reverse().map(function (p) { return x(p.t).toFixed(1) + ',' + y(p.min).toFixed(1); });
-          svg.appendChild(sv('polygon', { class: 'band', points: up.concat(dn).join(' ') }));
+          P.appendChild(sv('polygon', { class: 'band', points: up.concat(dn).join(' ') }));
         }
-        if (sg.length === 1) svg.appendChild(sv('circle', { class: 'dot', cx: x(sg[0].t), cy: y(sg[0].v), r: 3 }));
-        else svg.appendChild(sv('polyline', { class: 'line', points: sg.map(function (p) { return x(p.t).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ') }));
+        if (sg.length === 1) P.appendChild(sv('circle', { class: 'dot', cx: x(sg[0].t), cy: y(sg[0].v), r: 3 }));
+        else P.appendChild(sv('polyline', { class: 'line', points: sg.map(function (p) { return x(p.t).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ') }));
         sg.forEach(function (p) { marks.push({ t: p.t, v: p.v, text: stamp(p.t) + ' · ' + (info.bool ? Math.round(p.v * 100) + '% on' : DD.format(metric, p.v)) + (p.min != null && !info.bool ? ' (' + DD.format(metric, p.min) + ' – ' + DD.format(metric, p.max) + ')' : '') }); });
       });
       if (tgt) {
         legend.push('<span><i class="l-target"></i>Target</span>');
         tgt.segments.forEach(function (sg) {
           var pts = sg.filter(function (p) { return p.t >= s.from; });
-          if (pts.length > 1) svg.appendChild(sv('polyline', { class: 'target', points: pts.map(function (p) { return x(p.t).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ') }));
+          if (pts.length > 1) P.appendChild(sv('polyline', { class: 'target', points: pts.map(function (p) { return x(p.t).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ') }));
           pts.forEach(function (p) { marks.push({ t: p.t, v: p.v, text: stamp(p.t) + ' · target ' + DD.format('temperature_c', p.v) }); });
         });
       }
@@ -393,107 +429,198 @@
     return det;
   }
 
-  // ---------- Statistics tab ----------
-  function statistics(p) {
+  // ---------- Statistics tab: a chart builder ----------
+  var AGG_LABEL = { avg: 'Average', min: 'Lowest', max: 'Highest', sum: 'Sum' };
+  var BUCKET_LABEL = { auto: 'Auto', hour: 'Hour', day: 'Day', week: 'Week', month: 'Month' };
+  var SRANGES = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All time'], ['custom', 'Custom']];
+  function chip(label, on, onClick, cls) {
+    var b = el('button', 'chip' + (cls ? ' ' + cls : ''), label); b.type = 'button'; b.setAttribute('aria-pressed', String(!!on)); b.onclick = onClick; return b;
+  }
+  function field(label, node) { var w = el('div', 'field'); var l = el('span', 'flabel', label); w.appendChild(l); w.appendChild(node); return w; }
+  function statistics() {
     doc.title = 'Statistics · Home devices';
     main.textContent = '';
-    var by = p.sby === 'room' ? 'room' : 'type', range = DD.RANGES[p.range] && p.range !== 'day' ? p.range : 'week';
+    var sel = DD.cleanSelection(prefs.builder, data);
+    var save = function (patch, keepPreset) {
+      var b = prefs.builder = Object.assign({}, sel, patch);
+      if (!keepPreset) b.preset = 'custom';
+      savePrefs(); statistics();
+    };
     var devs = data.devices.filter(function (d) { return d.active !== false; });
-    var keys = {}; devs.forEach(function (d) { keys[by === 'type' ? (d.type || 'other') : (d.room || '')] = true; });
-    var keyList = Object.keys(keys).sort();
-    if (!keyList.length) { main.appendChild(el('p', 'state', 'No devices in the store yet.')); return; }
-    var key = keys[p.key] ? p.key : keyList[0];
-    var inGroup = devs.filter(function (d) { return (by === 'type' ? (d.type || 'other') : (d.room || '')) === key; });
-    var metrics = {}; inGroup.forEach(function (d) { DD.metricsOf(data.readings, data.readings_hourly, d.id).forEach(function (m) { if (DD.TARGET_METRICS.indexOf(m) < 0) metrics[m] = true; }); });
-    var mList = Object.keys(metrics), metric = metrics[p.metric] ? p.metric : (mList.indexOf('temperature_c') >= 0 ? 'temperature_c' : mList[0]);
-    var go = function (o) { var q = { tab: 'stats', sby: by, key: key, metric: metric, range: range }; for (var k in o) q[k] = o[k]; setHash('#' + Object.keys(q).map(function (k) { return k + '=' + encodeURIComponent(q[k]); }).join('&')); };
+    var avail = DD.availableMetrics(data);
 
-    var bar = el('div', 'toolbar');
-    bar.appendChild(segBtns('Compare by', [['type', 'Type'], ['room', 'Room']], by, function (b) { go({ sby: b, key: '', metric: '' }); }));
-    bar.appendChild(select(by === 'type' ? 'Type' : 'Room', keyList.map(function (k) { return [k, by === 'type' ? DD.typeLabel(k) : DD.roomLabel(k)]; }), key, function (v) { go({ key: v, metric: '' }); }));
-    if (mList.length) bar.appendChild(select('Value', mList.map(function (m) { return [m, DD.metricInfo(m).label]; }), metric, function (v) { go({ metric: v }); }));
-    bar.appendChild(segBtns('Time range', RANGE_ITEMS.slice(1), range, function (r) { go({ range: r }); }));
-    main.appendChild(bar);
-    if (!metric) { main.appendChild(el('p', 'state', 'These devices have no readings yet.')); return; }
-
-    // one line per room (by type) or per device (by room)
-    var lines = {};
-    inGroup.forEach(function (d) {
-      var lk = by === 'type' ? DD.roomLabel(d.room) : d.name;
-      var s = DD.series(rowsOf(data.readings, d.id, metric), rowsOf(data.readings_hourly, d.id, metric), d, metric, range, now);
-      (lines[lk] = lines[lk] || []).push(s);
+    // presets
+    var pre = el('div', 'presets'); pre.setAttribute('role', 'group'); pre.setAttribute('aria-label', 'Presets');
+    Object.keys(DD.PRESETS).forEach(function (k) {
+      pre.appendChild(chip(DD.PRESETS[k].label, sel.preset === k, function () { prefs.builder = DD.builderDefaults(data, k); prefs.builder.range = sel.range; prefs.builder.from = sel.from; prefs.builder.to = sel.to; savePrefs(); statistics(); }, 'preset'));
     });
-    main.appendChild(multiChart(metric, range, Object.keys(lines).sort().map(function (k) { return { label: k, series: lines[k] }; }), by === 'type' ? 'one line per room' : 'one line per device'));
+    main.appendChild(pre);
 
-    // heat map: hour x day for a thermostat or any device with a temperature
-    var temps = inGroup.filter(function (d) { return DD.metricsOf(data.readings, data.readings_hourly, d.id).indexOf('temperature_c') >= 0; });
-    if (temps.length) {
-      var hd = devById(p.hm) && temps.indexOf(devById(p.hm)) >= 0 ? devById(p.hm) : (temps.filter(DD.isHeater)[0] || temps[0]);
-      main.appendChild(heatBlock(hd, temps, function (id) { go({ hm: id }); }));
+    var panel = el('section', 'builder'); panel.setAttribute('aria-label', 'Choose what to show');
+    // metrics
+    var mrow = el('div', 'chips');
+    avail.filter(function (m) { return !DD.metricInfo(m).bool; }).forEach(function (m) {
+      var on = sel.metrics.indexOf(m) >= 0;
+      mrow.appendChild(chip(DD.metricInfo(m).label, on, function () {
+        var ms = on ? sel.metrics.filter(function (x) { return x !== m; }) : sel.metrics.concat([m]);
+        if (ms.length) save({ metrics: ms });
+      }));
+    });
+    panel.appendChild(field('Values', mrow));
+    // devices: by room, by type or one by one
+    var drow = el('div', 'chips');
+    var pickSeg = segBtns('Choose devices by', [['room', 'Room'], ['type', 'Type'], ['device', 'Device']], sel.pick, function (v) { save({ pick: v }, true); });
+    var relevant = devs.filter(function (d) { return sel.metrics.some(function (m) { return DD.hasMetric(data, d.id, m); }); });
+    var groups = {};
+    relevant.forEach(function (d) {
+      var k = sel.pick === 'room' ? DD.roomLabel(d.room) : sel.pick === 'type' ? DD.typeLabel(d.type) : d.name;
+      (groups[k] = groups[k] || []).push(d.id);
+    });
+    Object.keys(groups).sort().forEach(function (k) {
+      var ids = groups[k], n = ids.filter(function (id) { return sel.devices.indexOf(id) >= 0; }).length, on = n === ids.length;
+      drow.appendChild(chip(k + (sel.pick !== 'device' && ids.length > 1 ? ' (' + ids.length + ')' : ''), on, function () {
+        var next = sel.devices.filter(function (id) { return ids.indexOf(id) < 0; });
+        if (!on) next = next.concat(ids);
+        save({ devices: next });
+      }, n && !on ? 'partial' : ''));
+    });
+    var all = el('button', 'link', 'All'); all.type = 'button'; all.onclick = function () { save({ devices: relevant.map(function (d) { return d.id; }) }); };
+    var none = el('button', 'link', 'None'); none.type = 'button'; none.onclick = function () { save({ devices: [] }); };
+    var dwrap = el('div', 'devpick'); dwrap.appendChild(pickSeg); dwrap.appendChild(drow); dwrap.appendChild(all); dwrap.appendChild(none);
+    panel.appendChild(field('Devices', dwrap));
+    // aggregation, bucket, compare, range
+    var row = el('div', 'toolbar');
+    row.appendChild(select('Aggregate', DD.AGGS.map(function (a) { return [a, AGG_LABEL[a]]; }), sel.agg, function (v) { save({ agg: v }); }));
+    row.appendChild(select('Per', DD.BUCKETS.map(function (b) { return [b, BUCKET_LABEL[b]]; }), sel.bucket, function (v) { save({ bucket: v }); }));
+    row.appendChild(select('Compare by', [['room', 'Room'], ['device', 'Device'], ['none', 'None (one line)']], sel.compare, function (v) { save({ compare: v }); }));
+    row.appendChild(segBtns('Time range', SRANGES, sel.range, function (r) { save({ range: r }, true); }));
+    if (sel.range === 'custom') {
+      ['from', 'to'].forEach(function (k) {
+        var w = el('label', 'pick'); w.appendChild(el('span', null, k === 'from' ? 'From' : 'To'));
+        var i = el('input'); i.type = 'date'; i.value = sel[k] || ''; i.onchange = function () { var o = {}; o[k] = i.value || null; save(o, true); }; w.appendChild(i); row.appendChild(w);
+      });
+    }
+    panel.appendChild(row);
+    main.appendChild(panel);
+
+    if (!sel.devices.length) { main.appendChild(el('p', 'state', 'No devices chosen. Pick a room, a type or a device above.')); return; }
+    var res = DD.aggregate(data, sel, now);
+    main.appendChild(el('p', 'note', stamp(res.from).slice(0, 10) + ' to ' + stamp(res.to).slice(0, 10) + ' · ' + AGG_LABEL[sel.agg].toLowerCase() + ' per ' + res.bucket + (sel.metrics.indexOf('energy_kwh') >= 0 ? ' · energy is always summed' : '')));
+
+    // summary cards
+    var cards = el('div', 'summary');
+    res.summary.forEach(function (sm) {
+      var c = el('div', 'scard'), m = sm.metric, fmt = function (v) { return v == null ? '–' : sm.total ? v.toFixed(2) + ' kWh' : DD.format(m, v); };
+      c.appendChild(el('h3', null, DD.heading(m)));
+      var big = el('div', 'big', sm.total ? fmt(sm.avg) : fmt(sm.current)); c.appendChild(big);
+      c.appendChild(el('div', 'sub', sm.total ? 'total in the period' : 'now'));
+      var dl = el('dl');
+      (sm.total ? [['Previous period', fmt(sm.prev)]] : [['Average', fmt(sm.avg)], ['Lowest', fmt(sm.min)], ['Highest', fmt(sm.max)]]).forEach(function (kv) { dl.appendChild(el('dt', null, kv[0])); dl.appendChild(el('dd', null, kv[1])); });
+      c.appendChild(dl);
+      if (sm.change != null) {
+        var up = sm.change > 0, info = DD.metricInfo(m), dv = sm.total ? Math.abs(sm.change).toFixed(2) + ' kWh' : Math.abs(sm.change).toFixed(info.digits) + (info.unit ? ' ' + info.unit : '');
+        c.appendChild(el('div', 'delta', (sm.change === 0 ? 'Same as' : (up ? '▲ ' : '▼ ') + dv + (up ? ' more than' : ' less than')) + ' the previous period'));
+      } else c.appendChild(el('div', 'delta', sm.n ? 'No data for the previous period' : 'No data in this period'));
+      cards.appendChild(c);
+    });
+    main.appendChild(cards);
+
+    // one chart per unit (small multiples)
+    var charts = DD.chartsByUnit(res);
+    if (!charts.length) main.appendChild(el('p', 'state', 'The chosen devices have no data for these values yet.'));
+    var ci = 0;
+    charts.forEach(function (c) { main.appendChild(builderChart(c, res, ci)); });
+
+    // the typical day, when temperatures are compared by room
+    if (sel.metrics.indexOf('temperature_c') >= 0) {
+      var temps = devs.filter(function (d) { return sel.devices.indexOf(d.id) >= 0 && DD.hasMetric(data, d.id, 'temperature_c'); });
+      if (temps.length) main.appendChild(profileBlock(temps, sel.compare === 'device' ? 'room' : 'type'));
     }
   }
-  // the lines of a multi-line chart: buckets of each series averaged per label
-  function multiChart(metric, range, groups, how) {
-    var info = DD.metricInfo(metric), box = el('section', 'chart wide'), hid = 'mc-' + metric; box.setAttribute('aria-labelledby', hid);
-    var h = el('h3', null, info.label + (info.unit ? ' (' + info.unit + ')' : '') + ', ' + how); h.id = hid; box.appendChild(h);
-    var from = Infinity, to = now, lines = [];
-    groups.forEach(function (g, i) {
-      var b = {}; g.series.forEach(function (s) {
-        from = Math.min(from, s.from);
-        if (s.kind === 'bars') s.bars.forEach(function (p) { var x = b[p.t] = b[p.t] || { s: 0, n: 0 }; x.s += p.v; x.n++; });
-        else s.segments.forEach(function (sg) { sg.forEach(function (p) { var x = b[p.t] = b[p.t] || { s: 0, n: 0 }; x.s += p.v; x.n++; }); });
-      });
-      var pts = Object.keys(b).map(function (t) { return { t: Number(t), v: b[t].s / b[t].n }; }).sort(function (a, c) { return a.t - c.t; });
-      var step = g.series[0] ? g.series[0].step : DD.RANGES[range].bucket;
-      lines.push({ label: g.label, cls: 's' + (i % 6 + 1), segs: info.counter ? [pts] : DD.segments(pts, step, 1.5), bars: info.counter });
-    });
-    if (from === Infinity) from = now - DD.RANGES.week.ms;
-    var s = { from: from, to: to }, vals = []; lines.forEach(function (l) { l.segs.forEach(function (sg) { sg.forEach(function (p) { vals.push(p.v); }); }); });
-    var Wd = 900, Ht = 280, L = 48, R = 12, T = 12, B = 24;
-    var svg = sv('svg', { viewBox: '0 0 ' + Wd + ' ' + Ht, role: 'img', 'aria-label': h.textContent + '. The table below lists the values.' });
-    var lo = info.counter || info.bool ? 0 : Math.min.apply(null, vals.length ? vals : [0]), hi = Math.max.apply(null, vals.length ? vals : [1]);
-    var f = frame(svg, s, range, lo, hi, info, Wd, Ht, L, R, T, B), marks = [];
-    if (!vals.length) { var e = sv('text', { class: 'empty', x: L + f.pw / 2, y: T + f.ph / 2, 'text-anchor': 'middle' }); e.textContent = 'No data in this range'; svg.appendChild(e); }
-    var lg = el('div', 'legend');
-    lines.forEach(function (l) {
-      var li = el('span'), sw = el('i', 'l-series ' + l.cls); li.appendChild(sw); li.appendChild(doc.createTextNode(l.label)); lg.appendChild(li);
-      l.segs.forEach(function (sg) {
-        if (sg.length === 1) svg.appendChild(sv('circle', { class: 'dot ' + l.cls, cx: f.x(sg[0].t), cy: f.y(sg[0].v), r: 3 }));
-        else if (sg.length) svg.appendChild(sv('polyline', { class: 'mline ' + l.cls, points: sg.map(function (p) { return f.x(p.t).toFixed(1) + ',' + f.y(p.v).toFixed(1); }).join(' ') }));
-        sg.forEach(function (p) { marks.push({ t: p.t, v: p.v, text: stamp(p.t) + ' · ' + l.label + ' ' + (info.counter ? p.v.toFixed(2) + ' kWh' : DD.format(metric, p.v)) }); });
+  function builderChart(c, res, colourStart) {
+    var metric = c.metrics[0], info = DD.metricInfo(metric), box = el('section', 'chart wide'), hid = 'bc-' + metric; box.setAttribute('aria-labelledby', hid);
+    var title = c.metrics.map(function (m) { return DD.metricInfo(m).label; }).join(', ') + (c.unit ? ' (' + c.unit + ')' : '');
+    var h = el('h3', null, title); h.id = hid; box.appendChild(h);
+    var s = { from: res.from, to: res.to }, vals = [];
+    c.lines.forEach(function (l) { l.segments.forEach(function (sg) { sg.forEach(function (p) { vals.push(p.v); }); }); });
+    var Wd = plotW(900), Ht = Wd < 600 ? 240 : 280, L = 52, R = 12, T = 12, B = 24, bars = metric === 'energy_kwh';
+    var svg = sv('svg', { viewBox: '0 0 ' + Wd + ' ' + Ht, role: 'img', 'aria-label': title + '. The table below lists the values.' });
+    var lo = bars || info.bool ? 0 : Math.min.apply(null, vals.length ? vals : [0]), hi = Math.max.apply(null, vals.length ? vals : [1]);
+    var f = frame(svg, s, 'all', lo, hi, info, Wd, Ht, L, R, T, B, metric), marks = [], lg = el('div', 'legend');
+    if (DD.tooFew(vals, metric)) {
+      var first = null; c.lines.forEach(function (l) { l.segments.forEach(function (sg) { sg.forEach(function (p) { if (first == null || p.t < first) first = p.t; }); }); });
+      var e = sv('text', { class: 'empty', x: L + f.pw / 2, y: T + f.ph / 2 - 8, 'text-anchor': 'middle' }); e.textContent = first ? 'Collecting since ' + stamp(first).slice(0, 10) + ';' : 'No data in this range yet;';
+      var e2 = sv('text', { class: 'empty', x: L + f.pw / 2, y: T + f.ph / 2 + 12, 'text-anchor': 'middle' }); e2.textContent = 'data appears once the agent runs.';
+      svg.appendChild(e); svg.appendChild(e2);
+    }
+    var groupsSeen = [], nb = c.lines.length, bw = bars ? Math.max(2, (f.x(res.from + c.lines[0].step) - f.x(res.from)) * 0.8 / nb) : 0;
+    c.lines.forEach(function (l, i) {
+      if (groupsSeen.indexOf(l.group) < 0) groupsSeen.push(l.group);
+      var cls = 's' + ((colourStart + groupsSeen.indexOf(l.group)) % 6 + 1), dashed = DD.TARGET_METRICS.indexOf(l.metric) >= 0;
+      var li = el('span'); li.appendChild(el('i', (dashed ? 'l-dash ' : 'l-series ') + cls)); li.appendChild(doc.createTextNode(l.label)); lg.appendChild(li);
+      l.segments.forEach(function (sg) {
+        if (bars && DD.tooFew(vals, metric)) return;
+        if (bars) sg.forEach(function (p) { var bx = f.x(p.t) - nb * bw / 2 + i * bw, by = f.y(p.v); f.plot.appendChild(sv('rect', { class: 'sbar ' + cls, x: bx, y: by, width: bw - 1, height: Math.max(0, f.y(0) - by) })); });
+        else if (sg.length === 1) f.plot.appendChild(sv('circle', { class: 'dot ' + cls, cx: f.x(sg[0].t), cy: f.y(sg[0].v), r: 3 }));
+        else f.plot.appendChild(sv('polyline', { class: 'mline ' + cls + (dashed ? ' dashed' : ''), points: sg.map(function (p) { return f.x(p.t).toFixed(1) + ',' + f.y(p.v).toFixed(1); }).join(' ') }));
+        sg.forEach(function (p) { marks.push({ t: p.t, v: p.v, text: stamp(p.t) + ' · ' + l.label + ' ' + (bars ? p.v.toFixed(2) + ' kWh' : DD.format(l.metric, p.v)) }); });
       });
     });
     box.appendChild(lg);
     hover(svg, marks, f.x, T, f.ph);
-    box.appendChild(svg); box.appendChild(table(marks, h.textContent));
+    box.appendChild(svg); box.appendChild(table(marks, title));
     return box;
   }
-  function heatBlock(d, temps, pick) {
-    var box = el('section', 'chart wide'), hid = 'hm'; box.setAttribute('aria-labelledby', hid);
-    var h = el('h3', null, 'Temperature by hour, last 30 days'); h.id = hid; box.appendChild(h);
-    if (temps.length > 1) box.appendChild(select('Device', temps.map(function (x) { return [x.id, x.name]; }), d.id, pick));
-    else box.appendChild(el('div', 'now', d.name));
-    var hm = DD.heatmap(rowsOf(data.readings_hourly, d.id, 'temperature_c'), rowsOf(data.readings, d.id, 'temperature_c'), 30, now);
-    if (hm.min === Infinity) { box.appendChild(el('p', 'state', 'No hourly temperatures yet.')); return box; }
-    var cw = 26, chh = 13, L = 46, T = 4, Wd = L + 24 * cw, Ht = T + hm.days.length * chh + 20;
-    var svg = sv('svg', { class: 'heat', viewBox: '0 0 ' + Wd + ' ' + Ht, role: 'img', 'aria-label': 'Heat map of ' + d.name + ' temperature, from ' + DD.format('temperature_c', hm.min) + ' to ' + DD.format('temperature_c', hm.max) + '. The table below lists the values.' });
-    var marks = [];
-    hm.days.forEach(function (ds, r) {
-      var lab = sv('text', { class: 'axt', x: L - 6, y: T + r * chh + 10, 'text-anchor': 'end' }); lab.textContent = stamp(ds + 12 * 3600000).slice(5, 10).replace('-', '/'); if (r % 3 === 0 || r === hm.days.length - 1) svg.appendChild(lab);
-      for (var hh = 0; hh < 24; hh++) {
-        var v = hm.cells[ds + '|' + hh];
-        if (v == null) { svg.appendChild(sv('rect', { class: 'hcell none', x: L + hh * cw + 1, y: T + r * chh + 1, width: cw - 2, height: chh - 2, rx: 2 })); continue; }
-        var k = (v - hm.min) / ((hm.max - hm.min) || 1), step = Math.min(6, Math.floor(k * 7));
-        svg.appendChild(sv('rect', { class: 'hcell h' + step, x: L + hh * cw + 1, y: T + r * chh + 1, width: cw - 2, height: chh - 2, rx: 2 }));
-        marks.push({ text: stamp(ds + 12 * 3600000).slice(0, 10) + ' ' + (hh < 10 ? '0' : '') + hh + ':00 · ' + DD.format('temperature_c', v) });
-      }
+
+  /* a typical day: the average temperature at each hour of the day (Lisbon), one line per room (by type) or device (by room),
+     with the heaters' average target as a dashed line; days that have data only, named above the chart */
+  function profileBlock(temps, by) {
+    var box = el('section', 'chart wide'), hid = 'prof'; box.setAttribute('aria-labelledby', hid);
+    var h = el('h3', null, 'A typical day: average temperature at each hour'); h.id = hid; box.appendChild(h);
+    var groups = {}, tgt = {};
+    temps.forEach(function (d) {
+      var k = by === 'type' ? DD.roomLabel(d.room) : d.name, g = groups[k] = groups[k] || { raw: [], hourly: [] };
+      g.raw = g.raw.concat(rowsOf(data.readings, d.id, 'temperature_c')); g.hourly = g.hourly.concat(rowsOf(data.readings_hourly, d.id, 'temperature_c'));
+      var tm = targetMetric(d.id);
+      if (tm) { var tg = tgt.Target = tgt.Target || { raw: [], hourly: [] }; tg.raw = tg.raw.concat(rowsOf(data.readings, d.id, tm)); tg.hourly = tg.hourly.concat(rowsOf(data.readings_hourly, d.id, tm)); }
     });
-    for (var hx = 0; hx < 24; hx += 3) { var t = sv('text', { class: 'axt', x: L + hx * cw + cw / 2, y: Ht - 4, 'text-anchor': 'middle' }); t.textContent = (hx < 10 ? '0' : '') + hx + ':00'; svg.appendChild(t); }
-    var lg = el('div', 'legend scale'); lg.appendChild(el('span', null, DD.format('temperature_c', hm.min)));
-    for (var i = 0; i < 7; i++) lg.appendChild(el('i', 'hcellkey h' + i));
-    lg.appendChild(el('span', null, DD.format('temperature_c', hm.max)));
-    box.appendChild(lg); box.appendChild(svg);
-    box.appendChild(table(marks.map(function (m, i) { return { t: -i, text: m.text }; }), h.textContent));
+    var prof = DD.dayProfile(groups), tp = DD.dayProfile(tgt).Target, labels = Object.keys(prof).sort();
+    var days = 0, first = null, last = null;
+    labels.forEach(function (k) { var p = prof[k]; days = Math.max(days, p.days); if (p.first != null && (first == null || p.first < first)) first = p.first; if (p.last != null && (last == null || p.last > last)) last = p.last; });
+    if (!days) { box.appendChild(el('p', 'state', 'No hourly temperatures yet; the profile appears once the agent has run for a few hours.')); return box; }
+    box.appendChild(el('div', 'now', 'From ' + days + ' day' + (days > 1 ? 's' : '') + ' with data, ' + stamp(first).slice(0, 10) + ' to ' + stamp(last).slice(0, 10) + '. Read it as: at this hour, the room is usually this warm.'));
+    var Wd = plotW(900), Ht = Wd < 600 ? 240 : 280, L = 48, R = 12, T = 12, B = 24, pw = Wd - L - R, ph = Ht - T - B;
+    var vals = []; labels.forEach(function (k) { prof[k].hours.forEach(function (v) { if (v != null) vals.push(v); }); }); if (tp) tp.hours.forEach(function (v) { if (v != null) vals.push(v); });
+    var ys = DD.yScale('temperature_c', Math.min.apply(null, vals), Math.max.apply(null, vals)), lo = ys.lo, hi = ys.hi;
+    var x = function (hh) { return L + hh / 23 * pw; }, y = function (v) { return T + ph - (v - lo) / (hi - lo) * ph; };
+    var svg = sv('svg', { viewBox: '0 0 ' + Wd + ' ' + Ht, role: 'img', 'aria-label': h.textContent + '. The table below lists the values.' });
+    var g = sv('g', { class: 'grid' }), ax = sv('g', { class: 'axis' });
+    ys.ticks.forEach(function (v, i) {
+      g.appendChild(sv('line', { x1: L, x2: Wd - R, y1: y(v), y2: y(v), class: i % ys.labelEvery ? 'minor' : '' }));
+      if (i % ys.labelEvery) return; var t = sv('text', { x: L - 6, y: y(v) + 4, 'text-anchor': 'end' }); t.textContent = String(v); ax.appendChild(t);
+    });
+    for (var hx = 0; hx < 24; hx += Wd < 600 ? 6 : 3) { g.appendChild(sv('line', { x1: x(hx), x2: x(hx), y1: T, y2: T + ph, class: 'vgrid' })); var tt = sv('text', { x: x(hx), y: Ht - 6, 'text-anchor': hx ? 'middle' : 'start' }); tt.textContent = (hx < 10 ? '0' : '') + hx + ':00'; ax.appendChild(tt); }
+    svg.appendChild(g); svg.appendChild(ax);
+    var marks = [], lg = el('div', 'legend');
+    function draw(hours, cls, name) {
+      var seg = [], segs = [];
+      hours.forEach(function (v, hh) { if (v == null) { if (seg.length) segs.push(seg); seg = []; } else seg.push({ hh: hh, v: v }); });
+      if (seg.length) segs.push(seg);
+      segs.forEach(function (sg) {
+        if (sg.length === 1) svg.appendChild(sv('circle', { class: 'dot ' + cls, cx: x(sg[0].hh), cy: y(sg[0].v), r: 3 }));
+        else svg.appendChild(sv('polyline', { class: cls === 'target' ? 'target' : 'mline ' + cls, points: sg.map(function (p) { return x(p.hh).toFixed(1) + ',' + y(p.v).toFixed(1); }).join(' ') }));
+        sg.forEach(function (p) { marks.push({ t: p.hh, v: p.v, text: (p.hh < 10 ? '0' : '') + p.hh + ':00 · ' + name + ' ' + DD.format('temperature_c', p.v) }); });
+      });
+    }
+    labels.forEach(function (k, i) {
+      var cls = 's' + (i % 6 + 1); draw(prof[k].hours, cls, k);
+      var li = el('span'); li.appendChild(el('i', 'l-series ' + cls)); li.appendChild(doc.createTextNode(k)); lg.appendChild(li);
+    });
+    if (tp && tp.days) { draw(tp.hours, 'target', 'Target'); var lt = el('span'); lt.appendChild(el('i', 'l-target')); lt.appendChild(doc.createTextNode('Heater target (average)')); lg.appendChild(lt); }
+    box.appendChild(lg);
+    hover(svg, marks, x, T, ph);
+    box.appendChild(svg);
+    box.appendChild(table(marks.map(function (m) { return { t: -m.t, text: m.text }; }), h.textContent));
     return box;
   }
 
@@ -555,16 +682,24 @@
     main.appendChild(all);
   }
 
+  // ---------- remembered choices (per person: td.devices.prefs.<email>) ----------
+  function loadPrefs(email) { prefsKey = DD.prefsKey(email); try { prefs = JSON.parse(ls.get(prefsKey) || '{}') || {}; } catch (e) { prefs = {}; } }
+  function savePrefs() { ls.set(prefsKey, JSON.stringify(prefs)); }
+  function remember(p) { prefs = DD.mergePrefs(prefs, p); savePrefs(); }
+
   // ---------- routing ----------
   var tabs = doc.getElementById('tabs');
-  function by() { var p = hashParams(); return p.by === 'type' || p.by === 'room' ? p.by : (ls.get(BY_KEY) === 'type' ? 'type' : 'room'); }
+  function by() { return prefs.by === 'type' ? 'type' : prefs.by === 'room' ? 'room' : (ls.get(BY_KEY) === 'type' ? 'type' : 'room'); }
   function route() {
     if (!data) return;
-    var p = hashParams(), tab = p.device ? 'devices' : p.tab === 'stats' || p.tab === 'automations' ? p.tab : 'devices';
+    var p = hashParams();
+    if (p.device) { if (p.range) remember({ range: p.range }); }
+    else if (location.hash.replace(/^#/, '')) remember(Object.assign({ tab: p.tab || 'devices' }, p));
+    var tab = p.device ? 'devices' : prefs.tab === 'stats' || prefs.tab === 'automations' ? prefs.tab : 'devices';
     tip.hidden = true;
     [].forEach.call(tabs.querySelectorAll('a'), function (a) { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-    if (p.device) deviceView(p.device, DD.RANGES[p.range] ? p.range : 'day');
-    else if (tab === 'stats') statistics(p);
+    if (p.device) deviceView(p.device, DD.RANGES[p.range] ? p.range : DD.RANGES[prefs.range] ? prefs.range : 'day');
+    else if (tab === 'stats') statistics();
     else if (tab === 'automations') automations();
     else overview(by());
     W.scrollTo(0, 0);
@@ -578,6 +713,7 @@
   }
   function fail(msg) { main.textContent = ''; main.appendChild(el('p', 'state', msg)); }
   function who(s) {
+    loadPrefs(s.email);
     var w = doc.getElementById('who'); w.textContent = '';
     w.appendChild(el('span', null, s.email || 'Signed in'));
     var b = el('button', 'link', 'Sign out'); b.type = 'button'; b.onclick = signOut; w.appendChild(b); w.hidden = false;
@@ -594,7 +730,7 @@
     CFG = c; mode = DD.storeMode(CFG);
     if (mode.mode !== 'store') {
       return fetch('example/example.json', { cache: 'no-cache' }).then(function (r) { if (!r.ok) throw new Error('the example data could not be loaded'); return r.json(); }).then(function (x) {
-        var d = DD.expandExample(x); now = DD.exampleNow(d); d.rules = d.rules || []; d.runs = d.runs || []; d.heartbeat = [];
+        var d = DD.expandExample(x); now = DD.exampleNow(d); loadPrefs(null); d.rules = d.rules || []; d.runs = d.runs || []; d.heartbeat = [];
         banner('Example data - not your devices.', 'Made-up values shown as of ' + stamp(now) + '; ' + mode.reason + '.');
         return d;
       });
