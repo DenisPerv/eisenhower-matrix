@@ -208,3 +208,47 @@ test('heat map: 30 Lisbon days x 24 hours of the hourly means, min and max', () 
   assert.ok(hm.min < hm.max);
   Object.keys(hm.cells).forEach((k) => { const [d, h] = k.split('|').map(Number); assert.ok(hm.days.includes(d) && h >= 0 && h < 24); });
 });
+
+// ---------- review fixes 2026-12-18: axis, All time buckets, 15-30 °C scale, typical day, energy from power ----------
+test('time ticks adapt to the span and never repeat a date label', () => {
+  const now = T('2026-12-18T12:00:00Z');
+  const short = DD.timeTicks(now - 2.5 * 24 * H, now, 7).map((k) => k.label);
+  assert.ok(short.some((l) => /^00:00 17\/12$/.test(l)) && short.includes('12:00'));
+  const mid = DD.timeTicks(now - 40 * 24 * H, now, 7).map((k) => k.label);
+  assert.equal(new Set(mid).size, mid.length); assert.ok(mid.every((l) => /^\d{1,2} [A-Z][a-z]{2}$/.test(l)));
+  const long = DD.timeTicks(now - 400 * 24 * H, now, 7).map((k) => k.label);
+  assert.equal(new Set(long).size, long.length); assert.ok(long.length >= 3);
+  const ticks = DD.timeTicks(now - 5 * 24 * H, now, 7);
+  assert.ok(ticks.every((k, i) => i === 0 || k.t > ticks[i - 1].t));
+});
+
+test('All time: bucket hourly up to 3 days, 6-hourly up to 3 weeks, daily beyond; short history is not one jump', () => {
+  assert.equal(DD.allBucket(0, 2 * 24 * H), H); assert.equal(DD.allBucket(0, 10 * 24 * H), 6 * H); assert.equal(DD.allBucket(0, 60 * 24 * H), 24 * H);
+  const now = T('2026-12-18T12:00:00Z'), hourly = [];
+  for (let i = 48; i > 0; i--) hourly.push({ hour: new Date(now - i * H).toISOString(), min: 18, max: 20, mean: 19, n: 4 });
+  const s = DD.series([], hourly, { interval_s: 300 }, 'temperature_c', 'all', now);
+  assert.equal(s.step, H); assert.ok(DD.pointCount(s) >= 40); assert.equal(s.segments.length, 1);
+});
+
+test('temperature scale: 15-30 °C, widened past the data, grid every 1 °C (labels every 2)', () => {
+  assert.deepEqual([DD.yScale('temperature_c', 18, 21).lo, DD.yScale('temperature_c', 18, 21).hi], [15, 30]);
+  const w = DD.yScale('temperature_c', 12.3, 31.2); assert.ok(w.lo <= 12 && w.hi >= 32);
+  assert.equal(DD.yScale('temperature_c', 18, 21).ticks.length, 16);
+  assert.equal(DD.yScale('power_w', 0, 100), null);
+});
+
+test('typical day: mean per Lisbon hour of day, only days with data counted', () => {
+  const base = T('2026-12-16T00:00:00Z'), hourly = [];
+  for (let d = 0; d < 2; d++) for (let h = 0; h < 24; h++) hourly.push({ hour: new Date(base + d * 24 * H + h * H).toISOString(), mean: 15 + h / 2 + d, min: 0, max: 0, n: 1 });
+  const p = DD.dayProfile({ Bedroom: { hourly, raw: [] } }).Bedroom;
+  assert.equal(p.days, 2); assert.equal(p.hours.length, 24); assert.equal(p.hours[0], 15.5); assert.equal(p.hours[10], 20.5);
+  assert.deepEqual(DD.dayProfile({ x: { hourly: [], raw: [] } }).x.days, 0);
+});
+
+test('energy from power: hourly mean watts summed per day as kWh; pointCount', () => {
+  const now = T('2026-12-18T12:00:00Z'), hourly = [];
+  for (let i = 36; i > 0; i--) hourly.push({ hour: new Date(now - i * H).toISOString(), mean: 100, min: 100, max: 100, n: 1 });
+  const bars = DD.energyFromPower([], hourly, 24 * H, now - 3 * 24 * H, now);
+  assert.ok(bars.length >= 2); assert.ok(Math.abs(bars.reduce((a, b) => a + b.v, 0) - 3.6) < 1e-9);
+  assert.equal(DD.pointCount({ kind: 'bars', bars: [1, 2] }), 2); assert.equal(DD.pointCount({ kind: 'line', segments: [[1], [2, 3]] }), 3);
+});

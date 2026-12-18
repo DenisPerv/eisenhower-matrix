@@ -77,6 +77,8 @@ main { max-width: 1232px; margin: 0 auto; padding: 16px 16px 48px; }
 .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
 .chart .axis text { fill: var(--ink-2); font-size: 11px; font-family: var(--font); }
 .chart .grid line { stroke: var(--grid); stroke-width: 1; }
+.chart .grid line.minor { stroke-dasharray: 2 4; }
+.chart .grid line.vgrid { stroke-dasharray: 2 4; opacity: .7; }
 .chart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .chart .band { fill: var(--band); stroke: none; }
 .chart .bar { fill: var(--bar); }
@@ -109,9 +111,9 @@ button.link { font: inherit; background: none; border: 0; color: var(--accent); 
 .sparkwrap span { font-size: .75rem; color: var(--ink-2); }
 .val.heat b { font-size: 1.35rem; }
 .chart.wide { grid-column: 1 / -1; margin-bottom: 14px; }
-.chart .target { fill: none; stroke: var(--s2); stroke-width: 1.6; stroke-dasharray: 6 4; }
+.chart .target { fill: none; stroke: var(--ink); stroke-width: 1.6; stroke-dasharray: 6 4; }
 .chart .run { fill: var(--good); } .chart .run.failed { fill: var(--bad); }
-.legend .l-target { height: 0; border-top: 2px dashed var(--s2); background: none; }
+.legend .l-target { height: 0; border-top: 2px dashed var(--ink); background: none; }
 .legend .l-run { width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-bottom: 7px solid var(--good); border-radius: 0; }
 .legend .l-series { height: 3px; }
 .mline { fill: none; stroke-width: 2; stroke-linejoin: round; }
