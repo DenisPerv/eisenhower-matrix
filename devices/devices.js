@@ -117,6 +117,8 @@
     var bar = el('div', 'toolbar');
     bar.appendChild(segBtns('Group devices by', [['room', 'Room'], ['type', 'Type']], by, function (b) { ls.set(BY_KEY, b); remember({ by: b }); setHash('#by=' + b); }));
     main.appendChild(bar);
+    // HomeOS W3-10: stale data says so, with the PC that last reported
+    if (mode.mode === 'store') { var hb0 = DD.heartbeatState(data.heartbeat, Date.now()); if (!hb0.online) main.appendChild(el('p', 'warn', hb0.seen ? 'Collector not reporting since ' + stamp(hb0.seen) + (hb0.host ? ' (' + hb0.host + ')' : '') + '.' : 'Collector not reporting: it was never seen.')); }
     if (!groups.length) { main.appendChild(el('p', 'state', 'No devices in the store yet. They appear after the collector\'s first run.')); return; }
     groups.forEach(function (g) {
       var sec = el('section', 'group'), h = el('h2', null, g.label + ' (' + g.devices.length + ')');

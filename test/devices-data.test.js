@@ -181,9 +181,9 @@ test('today timeline: done / failed / scheduled / not reported, runs of other da
 
 test('heartbeat: online within 60 s, offline after, never seen', () => {
   const now = T('2026-12-17T12:00:00Z');
-  assert.deepEqual(DD.heartbeatState([{ seen_at: '2026-12-17T11:59:30Z' }], now), { online: true, seen: T('2026-12-17T11:59:30Z') });
+  assert.deepEqual(DD.heartbeatState([{ seen_at: '2026-12-17T11:59:30Z', host: 'PC-A' }, { seen_at: '2026-12-17T11:50:00Z', host: 'PC-B' }], now), { online: true, seen: T('2026-12-17T11:59:30Z'), host: 'PC-A' });
   assert.equal(DD.heartbeatState([{ seen_at: '2026-12-17T11:58:59Z' }, { seen_at: '2026-12-17T11:50:00Z' }], now).online, false);
-  assert.deepEqual(DD.heartbeatState([], now), { online: false, seen: null });
+  assert.deepEqual(DD.heartbeatState([], now), { online: false, seen: null, host: null });
 });
 
 test('command validation: the allow-list of R7 (plug on/off; heater mode from the set, target 5-35 step 0.5)', () => {

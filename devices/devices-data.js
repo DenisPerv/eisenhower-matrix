@@ -516,9 +516,9 @@
   // the agent's state from agent_heartbeat rows: { online, seen } (offline after 60 s)
   var HEARTBEAT_S = 60;
   function heartbeatState(beats, now) {
-    var seen = null;
-    (beats || []).forEach(function (b) { var t = ms(b.seen_at); if (!isNaN(t) && (seen == null || t > seen)) seen = t; });
-    return { online: seen != null && now - seen <= HEARTBEAT_S * 1000, seen: seen };
+    var seen = null, host = null;
+    (beats || []).forEach(function (b) { var t = ms(b.seen_at); if (!isNaN(t) && (seen == null || t > seen)) { seen = t; host = b.host || null; } });
+    return { online: seen != null && now - seen <= HEARTBEAT_S * 1000, seen: seen, host: host };
   }
   var MODES = ['standby', 'antifrost', 'eco', 'comfort', 'auto', 'on'];
   function isHeater(dev) { return dev && dev.type === 'heater'; }
