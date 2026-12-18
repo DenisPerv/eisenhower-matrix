@@ -56,9 +56,51 @@
     return v;
   }
 
+  // W3-7 (C14): which device made a file and why. Writers (lib/outputs.js meta) put YAML front matter on a .md file and a _meta key
+  // in a .json record: device, person of the device, run id, session and role, task gid, purpose. The page shows the device and purpose;
+  // it never renders the block itself. Pure; a file without the block gives meta null and its text unchanged.
+  const META_KEYS = { device: "device", host: "device", person: "person", device_person: "person", run: "run", run_id: "run", session: "session",
+    role: "role", task: "task", task_gid: "task", gid: "task", purpose: "purpose", written_at: "at", at: "at" };
+  function normMeta(m) {
+    if (!m || typeof m !== "object" || Array.isArray(m)) return null;
+    const out = {};
+    for (const [k, v] of Object.entries(m)) { const key = META_KEYS[String(k).toLowerCase()]; if (key && v != null && String(v).trim() && out[key] == null) out[key] = String(v).trim().slice(0, 200); }
+    return Object.keys(out).length ? out : null;
+  }
+  const FRONT = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/;
+  function fileMeta(text) {
+    if (text == null) return { meta: null, body: text };
+    const t = String(text), m = FRONT.exec(t);
+    if (!m) return { meta: null, body: t };
+    const raw = {};
+    for (const line of m[1].split(/\r?\n/)) { const kv = /^\s*([A-Za-z_][\w-]*)\s*:\s*(.*?)\s*$/.exec(line); if (kv) raw[kv[1]] = kv[2].replace(/^(["'])(.*)\1$/, "$2"); }
+    const meta = normMeta(raw);
+    return meta ? { meta, body: t.slice(m[0].length).replace(/^\s*\r?\n/, "") } : { meta: null, body: t };   // a block with none of the keys is not ours: left as it is
+  }
+  const jsonMeta = (obj) => (obj && typeof obj === "object" ? normMeta(obj._meta) : null);
+  // The first of several metas for each key: the record's own block first, then the files'.
+  function pickMeta(...ms) { const out = {}; for (const m of ms) if (m) for (const [k, v] of Object.entries(m)) if (out[k] == null) out[k] = v; return Object.keys(out).length ? out : null; }
+  // "Made on <device> (<person>) · <purpose>", or null when nothing was recorded.
+  function metaLine(m, lead = "Made on") {
+    if (!m || (!m.device && !m.purpose)) return null;
+    return [m.device ? `${lead} ${m.device}${m.person ? ` (${m.person})` : ""}` : null, m.purpose || null].filter(Boolean).join(" · ");
+  }
+  const REPORT_KIND = /^(DONE|CANNOT|STOPPED|HAND OFF)/;
+  // A report whose text may carry front matter: the body, its kind and first line from the body, the block as meta.
+  function reportWithMeta(r) {
+    if (!r || r.text == null) return r || null;
+    const { meta, body } = fileMeta(r.text);
+    const own = normMeta(r.meta);
+    if (!meta) return own ? { ...r, meta: own } : r;
+    const trimmed = String(body).trim(), first = trimmed.split(/\r?\n/)[0] || "";
+    return { ...r, text: trimmed, first: r.kind ? r.first : first, kind: r.kind || (REPORT_KIND.exec(first) || [])[1] || null, meta: pickMeta(own, meta) };
+  }
+
   // The run as the page uses it. Restarted mothers of a list become rows of the first one's block; a successor master stays a master.
   function toHarness(run) {
     const out = run.sessions.map((s) => {
+      const bf = fileMeta(s.brief), report = reportWithMeta(s.report);
+      const meta = pickMeta(normMeta(s.meta), normMeta(s._meta), bf.meta, report && report.meta);
       const running = LIVE_STATES.includes(s.state);
       const started = s.started_at || (s.stats && s.stats.first_at) || null;
       const ended = running ? null : s.ended_at || (s.stats && s.stats.last_at) || started;
@@ -67,7 +109,8 @@
         started_at: started, ended_at: ended, session_id: s.session_id, resume: s.resume, attempt: s.attempt || 0, result_of: s.result_of || [],
         active: (s.stats && s.stats.active) || [], tok: tokOf(s.stats), own_requests: s.stats ? s.stats.requests : 0, sub_requests: s.stats ? s.stats.subagent_requests : 0,
         tools: s.stats ? s.stats.tools : null, context: s.stats ? s.stats.context : null, spend: (s.stats && s.stats.spend) || [], by_model: (s.stats && s.stats.by_model) || {},
-        no_price: (s.stats && s.stats.no_price) || [], agents: (s.stats && s.stats.agents) || [], report: s.report || null, brief: s.brief || null,
+        no_price: (s.stats && s.stats.no_price) || [], agents: (s.stats && s.stats.agents) || [], report: report || null, brief: bf.body || null,
+        meta, device: (meta && meta.device) || s.device || null, purpose: (meta && meta.purpose) || null, files: { record: pickMeta(normMeta(s.meta), normMeta(s._meta)), brief: pickMeta(normMeta(s.brief_meta), bf.meta), report: report ? report.meta || null : null },
         transcript_missing: !s.stats, cost_usd: s.cost_usd || null, restart_of: null, controls: controlsFor(s.state, s.role, s.session_id, s.task) };
     });
     const master = out.find((s) => s.name === "master");
@@ -94,16 +137,19 @@
 
     const escalations = (run.escalations || []).map((e) => {
       const t = Date.parse(e.at), td = e.decision ? Date.parse(e.decision.at) : e.applied ? Date.parse(e.applied.at) : null;
-      const dec = e.decision || e.applied;
-      const cause = (String(e.text).split(/\r?\n/).find((l) => l.trim()) || "").replace(/^#+\s*/, "").trim();
+      const ef = fileMeta(e.text), df = e.decision ? fileMeta(e.decision.text) : null, af = e.applied ? fileMeta(e.applied.text) : null;
+      const dec = e.decision ? { ...e.decision, text: df.body } : e.applied ? { ...e.applied, text: af.body } : null;
+      const cause = (String(ef.body).split(/\r?\n/).find((l) => l.trim() && !/^Task: #\d+\b/.test(l)) || "").replace(/^#+\s*/, "").trim();
       return { key: e.file, list: e.list, n: String(e.num), t: td && t > td ? td - 60000 : t, td, fixed: !!(td && t > td), origin: e.origin, mother: first[e.list] || e.mother, cause,
-        raw: e.text, decision: dec ? dec.text : null, applied: e.decision && e.applied ? e.applied.text : null, by: dec && /master-/.test(dec.text) ? "the master" : "not recorded" };
+        raw: ef.body, decision: dec ? dec.text : null, applied: e.decision && e.applied ? af.body : null, by: dec && /master-/.test(dec.text) ? "the master" : "not recorded",
+        meta: pickMeta(normMeta(e.meta), ef.meta), decision_meta: e.decision ? pickMeta(normMeta(e.decision.meta), df.meta) : e.applied ? pickMeta(normMeta(e.applied.meta), af.meta) : null };
     }).sort((a, b) => a.t - b.t);
 
+    const dr = fileMeta(run.day_report);
     return { ts: run.ts, live: !run.unclosed && out.some((s) => LIVE_STATES.includes(s.state)), unclosed: !!run.unclosed, offline: !!run.offline, start: run.start, stop: run.stop, stopped_at: run.stopped_at, usage: run.usage || [], usage_start: run.usage_start,
       decisions: run.decisions || [], master_decisions: run.master_decisions || [], mother_decisions: run.mother_decisions || {}, escalations, tasks, day: run.day, planned: run.planned || {},
-      wakes: run.wakes, links: run.links || [], prices: run.prices || {}, board_at: run.board ? run.board.at : null, suspects: run.board ? run.board.suspects || [] : [],
-      day_report: run.day_report, tokens_md: run.tokens_md, sessions: out, list_names };
+      wakes: run.wakes, links: (run.links || []).map((l) => (l && l.meta ? { ...l, meta: normMeta(l.meta) } : l)), prices: run.prices || {}, board_at: run.board ? run.board.at : null, suspects: run.board ? run.board.suspects || [] : [],
+      day_report: dr.body == null ? null : dr.body, day_report_meta: pickMeta(normMeta(run.day_report_meta), dr.meta), tokens_md: run.tokens_md, sessions: out, list_names };
   }
 
   // A control the page cannot carry out now (the web copy, #45 decision 5): greyed, not disabled, so it keeps hover and keyboard focus; a click
@@ -136,5 +182,5 @@
     return wrap;
   }
 
-  return { KIND_KEYS, LOCAL_HINT, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
+  return { KIND_KEYS, LOCAL_HINT, fileMeta, jsonMeta, normMeta, pickMeta, metaLine, reportWithMeta, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
 });

@@ -1123,3 +1123,4 @@ html.snap #stage,html.snap #stage *{transition:none!important;animation:none!imp
 .cfg-lf-f textarea{resize:vertical}
 .cfg-lf>.cfg-acts{padding:4px 14px 12px;align-items:center}
 @media (max-width:759px){.cfg-lf-g{grid-template-columns:1fr}.cfg-lf-f input[type=text],.cfg-lf-f textarea{min-height:44px}}
+.fmeta{margin:0 0 .6em;overflow-wrap:anywhere}
