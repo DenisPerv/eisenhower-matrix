@@ -141,6 +141,7 @@ tr.sum td{font-weight:600;border-top:1px solid var(--line-2)}
 
 .esc{border-top:1px solid var(--line);padding:13px 0 15px}
 /* W4-6 Waiting for you: the question leads, in the display face; amber marks what waits on the person */
+.tkcont{margin:0 0 10px}
 .wnav.has b{color:#22160a;background:var(--warn);border-radius:3px;padding:0 6px}
 .wcard{border-left:3px solid var(--warn);padding:12px 0 14px 14px;margin-top:14px}
 .wcard h3{margin:0;font:400 15px/1.3 var(--font);color:var(--muted)}
@@ -843,7 +844,9 @@ body.stack .cmp{background:var(--pane);flex:none!important;min-height:0!importan
 #limits .limbad{color:#f7a8bc;font-weight:600}
 #limits .acts{margin-top:8px}
 .cmds .cmdr{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.cmds a.btn{text-decoration:none;display:inline-flex;align-items:center}
+.cmds a.btn{text-decoration:none;display:inline-flex;align-items:center;color:var(--ink)}
+.cmds a.btn:visited{color:var(--ink)}
+.ranon{font-size:12.5px}
 
 /* the block drags by itself: the grip stays only for the keyboard, seen only when it has focus */
 #stage .q .qgrip{opacity:0!important;pointer-events:none}

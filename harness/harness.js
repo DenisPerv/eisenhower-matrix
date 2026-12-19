@@ -26,12 +26,13 @@ function addTok(a,b){var o={};TOKK.forEach(function(k){o[k]=(a[k]||0)+(b[k]||0)}
 var ZERO={};TOKK.forEach(function(k){ZERO[k]=0});
 
 /* ---------- static model of the run ---------- */
-var S=[],byName={};
+var S=[],byName={},TOOK={};/* W4-7: sessions this page took over (the PC said done) until a push shows it */
 function fillSession(o,s){Object.assign(o,s);o.t0=Date.parse(s.started_at);o.t1=s.ended_at?Date.parse(s.ended_at):Infinity;
   o.per=(s.active||[]).map(function(a){return[Date.parse(a.from),Date.parse(a.to)]});
   o.num=(s.name.match(/-(\d+)$/)||[])[1];
   o.short=s.role==='master'?(s.name==='master'?'Master':'Master, successor'):s.role==='mother'?'Mother of '+nice(s.list)+(s.restart_of?', restart':''):(s.role[0].toUpperCase()+s.role.slice(1)+(o.num?' #'+o.num:' '+s.name));
   var op=TRX&&TRX.opened?TRX.opened():null;o.ran_on=s.device&&op&&s.device===op.device?op.label:s.device||(op?op.label:null);/* W4-7a: the PC Continue in Claude opens on */
+  if(TOOK[o.name]&&['taken-over','released','done'].indexOf(o.state)<0){o.state='taken-over';o.controls=HD.controlsFor('taken-over',o.role,o.session_id,o.task)}
   o.allTok=s.tok;o.cost=s.tok.cost;return o}
 function addSession(s){var o=fillSession({notes:[],steps:null,stepsT:[]},s);S.push(o);byName[o.name]=o;return o}
 function nice(l){return D.list_names[l]||String(l||'').replace(/^homeos-/,'').replace(/-/g,' ')}
@@ -821,21 +822,25 @@ function fillTokens(tp,s){if(s.transcript_missing){tp.appendChild(el('p',null,'N
   if(s.agents.length){tp.appendChild(el('h3',null,'Subagents'));var u=el('ul','mdl');s.agents.forEach(function(a){u.appendChild(el('li',null,a.name+' ('+a.models.join(', ')+'): '+usd(a.cost)))});tp.appendChild(u)}
   if(s.no_price.length)tp.appendChild(el('p','sub','No price for '+s.no_price.join(', ')+'.'));
   var note=el('p','sub',priceNote());note.style.marginTop='8px';tp.appendChild(note)}
-var TIPS={Stop:'Stop ends the headless session. It can be continued later.'};
+var TIPS={Stop:'Stop ends the headless session. It can be continued later.',takeover:'Take over stops it if it runs and keeps its task for you; then continue it in Claude.',release:'Release gives its task back to the board, so the agents may take it again.'};
 function footer(s){var f=el('div','pfoot'),c=s.controls;
-  if(!c.stop&&!c.continue_headless){if(!c.copy)f.appendChild(el('p',null,'No session id.'));else f.appendChild(el('p','sub',s.role==='master'?'A master runs in the app: copy the command to open a copy of it.':'Finished: nothing to continue headless.'));return f}
+  if(!c.stop&&!c.continue_headless&&!c.takeover&&!c.release){if(!c.copy)f.appendChild(el('p',null,'No session id.'));else f.appendChild(el('p','sub',s.role==='master'?'A master runs in the app: copy the command to open a copy of it.':'Finished: nothing to continue headless.'));return f}
   var w=el('div','cont');
   if(c.continue_headless){var lb=el('label',null,'Tell this session how to go on');lb.setAttribute('for','note');w.appendChild(lb);
     var ta=el('textarea');ta.id='note';ta.maxLength=1000;ta.placeholder='Optional note, for example: skip step 4 and report what you have';ta.value=state.draft;ta.setAttribute('aria-describedby','cont-exp cont-msg');if(state.sending)ta.readOnly=true;ta.oninput=function(){state.draft=ta.value;DRAFTS[state.sel]=ta.value;cnt()};ta.onblur=function(){if(state.rePanel){state.rePanel=false;setTimeout(function(){if(state.view==='session'&&state.sel)renderSession()},150)}};ta.onkeydown=function(e){if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();sendAction('continue')}};w.appendChild(ta);
-    var ex=el('p','explain');ex.id='cont-exp';ex.textContent='Resumes it headless, under this list\u2019s limits. Your note is added as one line to what it reads.'+(c.hint?' It may hold its task for up to 24 hours; on the command line: '+c.hint+'.':'');w.appendChild(ex)}
+    var ex=el('p','explain');ex.id='cont-exp';ex.textContent='Resumes it headless, under this list\u2019s limits. Your note is added as one line to what it reads.'+(c.release?' It holds its task until you release it.':c.takeover?' Take over to continue it yourself in Claude.':'');w.appendChild(ex)}
   var msg=el('p','msg');msg.id='cont-msg';msg.setAttribute('role','status');if(state.msg){msg.textContent=state.msg.t;msg.classList.add(state.msg.k)}w.appendChild(msg);f.appendChild(w);
   var acts=el('div','acts');
   if(c.continue_headless){var go=el('button','btn primary');go.type='button';go.id='contbtn';if(state.sending){go.appendChild(el('span','spin'));go.appendChild(document.createTextNode('Continuing\u2026'));go.disabled=true}else go.textContent='Continue headless';go.onclick=function(){sendAction('continue')};acts.appendChild(gate(go,'continue',s))}
   if(c.stop){var stop=el('button','btn','Stop');stop.id='stopbtn';stop.type='button';stop.title=TIPS.Stop;stop.disabled=state.sending;stop.onclick=function(){sendAction('stop')};acts.appendChild(gate(stop,'stop',s))}
+  /* W4-7: Take over and Release as buttons; after a takeover the next step is Continue in Claude, never a command line */
+  if(s.state==='taken-over'&&c.continue_in_claude){var cb=cmdBlock(s,'tk-');cb.classList.add('tkcont');f.insertBefore(cb,acts.parentNode===f?acts:null)}
+  if(c.takeover){var tk=el('button','btn','Take over');tk.id='takebtn';tk.type='button';tk.title=TIPS.takeover;tk.disabled=state.sending;tk.onclick=function(){sendAction('takeover')};acts.appendChild(gate(tk,'takeover',s))}
+  if(c.release){var rl=el('button','btn','Release');rl.id='relbtn';rl.type='button';rl.title=TIPS.release;rl.disabled=state.sending;rl.onclick=function(){sendAction('release')};acts.appendChild(gate(rl,'release',s))}
   var count=el('span','count');count.id='cnt';acts.appendChild(count);function cnt(){if(!ta)return;var n=ta.value.length;count.textContent=n>=800?n+' of 1000':''}cnt();f.appendChild(acts);
   return f}
 function sendAction(action){var s=byName[state.sel];if(!s||state.sending)return;var note=action==='continue'&&$('note')?$('note').value.trim():'';state.sending=true;state.msg=null;renderSession();var same=function(){return state.view==='session'&&state.sel===s.name},show=function(m){if(same()){state.msg=m;renderSession()}};
-  postJson('/api/action',{run:D.ts,name:s.name,action:action,note:note||undefined,expect_state:s.state||undefined}).then(function(r){state.sending=false;if(r.ok){DRAFTS[s.name]='';if(same())state.draft='';show({k:'ok',t:r.json&&r.json.queued?r.json.queued:action==='stop'?'Stopped.':'Accepted: it is running again.'});refresh()}else{show({k:'bad',t:(r.json&&(r.json.error||r.json.errors&&r.json.errors.join('; ')))||'Refused.'});refresh()}}).catch(function(){state.sending=false;show({k:'bad',t:'The server did not answer. Your note is kept.'})})}
+  postJson('/api/action',{run:D.ts,name:s.name,action:action,note:note||undefined,expect_state:s.state||undefined}).then(function(r){state.sending=false;if(r.ok){DRAFTS[s.name]='';if(same())state.draft='';show({k:'ok',t:action==='takeover'?'Taken over: it holds its task for you. Continue it in Claude below.':action==='release'?'Released: its task is back on the board.':r.json&&r.json.queued?r.json.queued:action==='stop'?'Stopped.':'Accepted: it is running again.'});if(action==='takeover'){TOOK[s.name]=1;s.state='taken-over';s.controls=HD.controlsFor('taken-over',s.role,s.session_id,s.task);if(same())renderSession()}if(action==='release')delete TOOK[s.name];refresh()}else{show({k:'bad',t:(r.json&&(r.json.error||r.json.errors&&r.json.errors.join('; ')))||'Refused.'});refresh()}}).catch(function(){state.sending=false;show({k:'bad',t:'The server did not answer. Your note is kept.'})})}
 function copyText(txt,btn){var done=function(){btn.textContent='Copied';setTimeout(function(){btn.textContent='Copy'},1400)};var fb=function(){var t=el('textarea');t.value=txt;document.body.appendChild(t);t.select();try{document.execCommand('copy')}catch(e){}t.remove();done()};if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(txt).then(done,fb);else fb()}
 function updatePanelLive(){if(state.view==='session'&&state.sel){var s=byName[state.sel];var rs=replayState(s),b=$('stbadge');if(b){b.textContent=rs;b.className='badge st-'+rs.replace(' ','-')}
     var at=$('atreplay');if(at)at.textContent=rs+' at '+fm(state.t);

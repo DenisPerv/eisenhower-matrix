@@ -34,6 +34,10 @@
     return {
       stop: !!sid && worker && running,
       continue_headless: !!sid && worker && ["stopped", "taken-over", "failed", "timeout", "lost", "stuck"].includes(state),
+      // W4-7: the two buttons of spawn.js takeover and release (harness-actions.js SESSION_ACTIONS, db/031 action check); takeover stops a
+      // running one first, release gives a paused one's task back to the board
+      takeover: !!sid && worker && ["running", "starting", "stopped", "failed", "timeout", "lost", "stuck"].includes(state),
+      release: !!sid && worker && ["stopped", "taken-over"].includes(state),
       continue_in_claude: sid && task && (role === "do" || role === "plan") ? continueUrl(sid, task) : null,
       copy: sid ? `claude --resume ${sid} --fork-session` : null,
       hint,
