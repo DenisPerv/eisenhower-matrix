@@ -1649,7 +1649,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
 /* W4-3: the holder chip and line */
 .tb.lease.stale{color:var(--warn-ink)}
 .note.flease.stale{border-left-color:var(--warn-ink)}
-.fcont .fcont-host{font-weight:400;opacity:.8}
+.fcont .fcont-host{font-weight:400;opacity:.8;margin-left:4px}
 /* W4-1: the card contract's block, in the section's own styles */
 .dec-dv h4{margin:var(--s3) 0 0;font:600 13px var(--ui);color:var(--ink2)}
 .dec-dv ol,.dec-dv ul.dv-need,.dec-dv ul.dv-opts{margin:4px 0 0;padding-left:22px;font:400 13px/1.45 var(--font)}
@@ -2098,7 +2098,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     const v = Number(last[1]), a = isPlain(t.ai) && isPlain(t.ai.approval) ? t.ai.approval : null;
     return a && Number(a.plan_version) === v ? null : v;
   }
-  const PLAN_APPROVE_HINT = 'No master has approved it yet. Approving here adds "Approved by <you> · plan v<n>" and the record a Do session checks; read the plan above first.';
+  const PLAN_APPROVE_HINT = 'No master has approved it yet. Approving here adds "Approved by <you> · plan v<n>" and the record a Do session checks. Read the plan in the description first.';
   // the text under the button when approve_plan refuses (restError's { code, message })
   function approvePlanError(err) {
     const e = err || {}, code = String(e.code || ''), msg = String(e.message || '');
@@ -2124,7 +2124,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     const warnOf = o => o.done_by !== 'person' ? '' : blocker === 'access' ? 'Needs your own hands: your own sign-in or account.'
       : 'Needs your own hands, but the blocker is ' + (blocker || 'not set') + ': a person\'s hands are meant only for access. Ask the harness to do it.';
     return {
-      cannot: str(d.cannot, 300), reason: str(d.reason), summary: str(d.summary, 600),
+      cannot: str(d.cannot, 300).replace(/^cannot[:\s]+/i, '').replace(/^./, c => c.toUpperCase()), reason: str(d.reason), summary: str(d.summary, 600),
       facts: arr(d.facts).map(x => typeof x === 'string' ? x.trim() : isPlain(x) ? str(x.text || x.fact) : '').filter(Boolean).slice(0, 30),
       tried: arr(d.tried).filter(isPlain).slice(-10).map(e => ({ step: str(e.step, 300), tried: str(e.tried, 300), outcome: str(e.outcome, 300), error: str(e.error, 300), at: str(e.at, 40), host: str(e.host, 80) })),
       stopped: str(d.stopped, 600),

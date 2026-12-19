@@ -225,7 +225,7 @@ const DCON = JSON.parse(readFileSync(new URL('./fixtures/delegate-contract.json'
 
 test('delegateView: a full contract in the order of the block, the named fields only', () => {
   const v = C.delegateView({ ai: { delegate: Object.assign({ secret_extra: 'x' }, DCON) } });
-  assert.equal(v.cannot, DCON.cannot);
+  assert.equal(v.cannot, 'Publish the release: the deploy needs the Cloudflare account.', 'the label says Cannot once');
   assert.equal(v.reason, DCON.reason);
   assert.equal(v.summary, DCON.summary);
   assert.deepEqual(v.facts, DCON.facts);
