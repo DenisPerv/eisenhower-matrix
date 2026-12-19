@@ -1,22 +1,28 @@
 -- db/927_selftest_device_writers.sql: selftest of db/049 (each device's own agent login is its writer) as admin SQL. Rolls
 -- everything back and reports "SELFTEST <n> of <n> passed (rolled back). Failures: none" as the error text, like 900-926.
--- Cases: A assignment (a device with one login gets it; with none or two keeps its writer; a second run changes nothing);
+-- Cases: A assignment (a device with one login gets it; with none, or only look-alikes, keeps its writer; a second run changes nothing);
 -- X the login of device A cannot push, beat, take, recover, sweep or mark done for device B, and the shared homeos-agent no
 -- longer writes for a device that has its own login; Y the login of device A does all of that for A; L a list part is
 -- published when homeos-agent has a role on the list, refused when neither it nor the caller has one; G grants of the helpers.
--- Fixtures: H1 (household person, owner of the test devices), LA and LB (agent logins homeos-agent+st-dw-a@ and +st-dw-b@),
--- LD1 and LD2 (two logins for st-dw-d), the live homeos-agent profile (AG0). Devices st-dw-a, st-dw-b, st-dw-c (no login) and
--- st-dw-d (two logins), all written by AG0 at first. Lists L1 (H1's, AG0 editor) and L3 (H1's, no agent).
+-- Fixtures: H1 (household person, owner of the test devices), LA and LB (agent logins <shared local part>+st-dw-a@<shared
+-- domain> and +st-dw-b@, built at run time from the live homeos-agent profile AG0's own address, never committed), LD1 and LD2
+-- (look like st-dw-d's but have another domain or another local part). Devices st-dw-a, st-dw-b, st-dw-c (no login) and
+-- st-dw-d (no matching login), all written by AG0 at first. Lists L1 (H1's, AG0 editor) and L3 (H1's, no agent).
 -- Run after 049, 003, 011, the 012 policy block, 031, 035, 049 again and 900-926.
 
 do $do$
 declare
   h1 uuid := gen_random_uuid(); la uuid := gen_random_uuid(); lb uuid := gen_random_uuid();
   ld1 uuid := gen_random_uuid(); ld2 uuid := gen_random_uuid(); ag0 uuid;
+  lp text; dom text; ea text; eb text; ed1 text; ed2 text;
   l1 uuid; l3 uuid; ts text := to_char(now(), 'YYYY-MM-DD--HH24-MI'); head jsonb; cb uuid; ca uuid;
 begin
   select id into ag0 from public.profiles where handle = 'homeos-agent' and kind = 'agent';
   if ag0 is null then raise exception 'SELFTEST 0 of 1 passed (rolled back). Failures: no homeos-agent profile'; end if;
+  select split_part(lower(email), '@', 1), split_part(lower(email), '@', 2) into lp, dom from public.profiles where id = ag0;
+  if coalesce(lp, '') = '' or coalesce(dom, '') = '' then raise exception 'SELFTEST 0 of 1 passed (rolled back). Failures: homeos-agent has no email'; end if;
+  ea := lp || '+st-dw-a@' || dom; eb := lp || '+st-dw-b@' || dom;
+  ed1 := lp || '+st-dw-d@other.invalid'; ed2 := 'st-dw-other+st-dw-d@' || dom;
 
   execute $f$create function public._dw_as(p uuid) returns void language plpgsql as $b$
     begin reset role;
@@ -40,14 +46,13 @@ begin
   -- ---------- fixtures ----------
   insert into ops.signup_allowlist (email_lower, kind, is_household) values
     ('st-dw-h1@example.invalid', 'human', true),
-    ('homeos-agent+st-dw-a@example.invalid', 'agent', true), ('homeos-agent+st-dw-b@example.invalid', 'agent', true),
-    ('homeos-agent+st-dw-d@example.invalid', 'agent', true), ('homeos-agent+st-dw-d@other.invalid', 'agent', true);
+    (ea, 'agent', true), (eb, 'agent', true), (ed1, 'agent', true), (ed2, 'agent', true);
   insert into auth.users (id, email, aud, role, raw_app_meta_data) values
     (h1, 'st-dw-h1@example.invalid', 'authenticated', 'authenticated', '{"provider":"email","providers":["email"]}'),
-    (la, 'homeos-agent+st-dw-a@example.invalid', 'authenticated', 'authenticated', '{"provider":"email","providers":["email"]}'),
-    (lb, 'homeos-agent+st-dw-b@example.invalid', 'authenticated', 'authenticated', '{"provider":"email","providers":["email"]}'),
-    (ld1, 'homeos-agent+st-dw-d@example.invalid', 'authenticated', 'authenticated', '{"provider":"email","providers":["email"]}'),
-    (ld2, 'homeos-agent+st-dw-d@other.invalid', 'authenticated', 'authenticated', '{"provider":"email","providers":["email"]}');
+    (la, ea, 'authenticated', 'authenticated', '{"provider":"email","providers":["email"]}'),
+    (lb, eb, 'authenticated', 'authenticated', '{"provider":"email","providers":["email"]}'),
+    (ld1, ed1, 'authenticated', 'authenticated', '{"provider":"email","providers":["email"]}'),
+    (ld2, ed2, 'authenticated', 'authenticated', '{"provider":"email","providers":["email"]}');
   update public.profiles set handle = 'st-dw-' || left(id::text, 8) where id in (h1, la, lb, ld1, ld2);
 
   perform public._dw_as(h1);
@@ -65,7 +70,7 @@ begin
   perform public._dw_chk('A2 device A is written by its own login', (select (writer_id = la)::text from public.harness_devices where device = 'st-dw-a'), 'true');
   perform public._dw_chk('A3 device B is written by its own login', (select (writer_id = lb)::text from public.harness_devices where device = 'st-dw-b'), 'true');
   perform public._dw_chk('A4 a device with no login keeps its writer', (select (writer_id = ag0)::text from public.harness_devices where device = 'st-dw-c'), 'true');
-  perform public._dw_chk('A5 a device with two logins keeps its writer', (select (writer_id = ag0)::text from public.harness_devices where device = 'st-dw-d'), 'true');
+  perform public._dw_chk('A5 a login with another domain or local part is not the device''s', (select (writer_id = ag0)::text from public.harness_devices where device = 'st-dw-d'), 'true');
   perform public._dw_chk('A6 a second run changes nothing', public.harness_assign_device_writers()::text, '0');
 
   -- a taken command on each device (admin insert)

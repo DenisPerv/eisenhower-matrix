@@ -2,8 +2,10 @@
 -- ask-first A4, 2026-12-18). Until now both PCs signed in as homeos-agent, so a device name was only the PC's own claim and the
 -- login of one PC could push, beat, take or mark done for the other. Now:
 --   * harness_assign_device_writers() sets harness_devices.writer_id to the device's own login: the agent profile whose address
---     local part is exactly "homeos-agent+<device, lower case>" (made by HomeOS `tasksdb.js add-login --agent`, a person step,
---     ask-first A3, on the PC that uses it). It is found by that pattern, so no email is committed. A device with no such login,
+--     is the shared homeos-agent login's own address with plus addressing, "<shared local part>+<device, lower case>@<shared
+--     domain>" (same mailbox; made by HomeOS `tools/device-logins.js` with `tasksdb.js add-login --agent`, a person step,
+--     ask-first A3, on the PC that uses it; coordinator decision 2026-12-19). It is derived from the homeos-agent profile at run
+--     time, so no email is committed. A device with no such login,
 --     or with more than one, keeps its writer: the file is safe to apply before the logins exist and is re-runnable.
 --   * harness_is_writer (031) is unchanged and now tells the PCs apart.
 --   * harness_push checks a part's list through harness_list_ok: the caller or the shared homeos-agent login has a role on that
@@ -27,11 +29,17 @@ create or replace function public.harness_assign_device_writers() returns int
 language plpgsql security definer set search_path = '' as $$
 declare n int;
 begin
-  with own as (
+  with shared as (
+    select split_part(lower(p.email), '@', 1) as lp, split_part(lower(p.email), '@', 2) as dom
+      from public.profiles p
+     where p.handle = 'homeos-agent' and p.kind = 'agent' and coalesce(p.email, '') like '%_@_%'),
+  own as (
     select d.device, min(p.id::text)::uuid as login, count(*) as n
       from public.harness_devices d
+      cross join shared s
       join public.profiles p on p.kind = 'agent'
-                            and split_part(lower(coalesce(p.email, '')), '@', 1) = 'homeos-agent+' || lower(d.device)
+                            and split_part(lower(coalesce(p.email, '')), '@', 1) = s.lp || '+' || lower(d.device)
+                            and split_part(lower(coalesce(p.email, '')), '@', 2) = s.dom
      group by d.device)
   update public.harness_devices d set writer_id = own.login
     from own

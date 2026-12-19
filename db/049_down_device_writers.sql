@@ -6,7 +6,7 @@
 update public.harness_devices d
    set writer_id = (select p.id from public.profiles p where p.handle = 'homeos-agent' and p.kind = 'agent')
  where exists (select 1 from public.profiles p where p.id = d.writer_id and p.kind = 'agent'
-                 and split_part(lower(coalesce(p.email, '')), '@', 1) like 'homeos-agent+%')
+                 and split_part(lower(coalesce(p.email, '')), '@', 1) like (select split_part(lower(a.email), '@', 1) from public.profiles a where a.handle = 'homeos-agent' and a.kind = 'agent') || '+%')
    and exists (select 1 from public.profiles p where p.handle = 'homeos-agent' and p.kind = 'agent');
 
 CREATE OR REPLACE FUNCTION public.harness_push(p_device text, p_run_ts text, p_base_seq bigint, p_live boolean, p_head jsonb, p_put jsonb, p_del text[] DEFAULT '{}'::text[])
