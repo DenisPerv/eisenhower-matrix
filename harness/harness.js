@@ -26,11 +26,13 @@ function addTok(a,b){var o={};TOKK.forEach(function(k){o[k]=(a[k]||0)+(b[k]||0)}
 var ZERO={};TOKK.forEach(function(k){ZERO[k]=0});
 
 /* ---------- static model of the run ---------- */
-var S=[],byName={};
+var S=[],byName={},TOOK={};/* W4-7: sessions this page took over (the PC said done) until a push shows it */
 function fillSession(o,s){Object.assign(o,s);o.t0=Date.parse(s.started_at);o.t1=s.ended_at?Date.parse(s.ended_at):Infinity;
   o.per=(s.active||[]).map(function(a){return[Date.parse(a.from),Date.parse(a.to)]});
   o.num=(s.name.match(/-(\d+)$/)||[])[1];
   o.short=s.role==='master'?(s.name==='master'?'Master':'Master, successor'):s.role==='mother'?'Mother of '+nice(s.list)+(s.restart_of?', restart':''):(s.role[0].toUpperCase()+s.role.slice(1)+(o.num?' #'+o.num:' '+s.name));
+  var op=TRX&&TRX.opened?TRX.opened():null;o.ran_on=s.device&&op&&s.device===op.device?op.label:s.device||(op?op.label:null);/* W4-7a: the PC Continue in Claude opens on */
+  if(TOOK[o.name]&&['taken-over','released','done'].indexOf(o.state)<0){o.state='taken-over';o.controls=HD.controlsFor('taken-over',o.role,o.session_id,o.task)}
   o.allTok=s.tok;o.cost=s.tok.cost;return o}
 function addSession(s){var o=fillSession({notes:[],steps:null,stepsT:[]},s);S.push(o);byName[o.name]=o;return o}
 function nice(l){return D.list_names[l]||String(l||'').replace(/^homeos-/,'').replace(/-/g,' ')}
@@ -53,6 +55,8 @@ var MDEC={},MAST=[];function loadDecisions(){MDEC={};Object.keys(D.mother_decisi
 
 /* escalations: pair escalate-<list>-<n> with decision-<list>-<n>; a decision follows its escalation */
 var ESC=D.escalations;
+/* W4-6: Waiting for you, the open Delegate cards (HD.waitingCards): from the board through the reader's own sign-in, enriched from the run */
+var BOARDC=null,WAIT=[];
 /* tasks: what the scans saw, plus tasks that sessions worked but no scan showed */
 var TK={},TASKS=[];
 function loadTasks(){D.tasks.forEach(function(i){var k=TK[i.ref]||(TK[i.ref]={});Object.assign(k,{ref:i.ref,list:i.list,title:i.title,pickable:i.pickable,why:i.why_not||[],num:i.num,quadrant:i.quadrant,state:i.state,hist:i.hist||[],is_check:i.is_check,check:i.check})});
@@ -726,7 +730,7 @@ document.addEventListener('keydown',function(e){
   if((e.key==='l'||e.key==='L')&&!e.ctrlKey&&!e.metaKey&&!/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))toggleLegend()});
 document.querySelectorAll('.nv[data-v]').forEach(function(b){b.onclick=function(){var v=b.dataset.v;opener=b;
   if(state.view===v){closePanel();return}
-  restoreSize();state.sel=null;markSel();state.stageHi=null;setLit();({esc:renderEsc,budget:renderBudget,flow:renderFlow,decisions:renderDecisions,limits:renderLimitsPage,config:function(){if(window.renderConfigPage)window.renderConfigPage(UI)},report:function(){openDayReport(false)}})[v]();var f=$('p-title');if(f)f.focus()}});
+  restoreSize();state.sel=null;markSel();state.stageHi=null;setLit();({esc:renderEsc,budget:renderBudget,flow:renderFlow,decisions:renderDecisions,waiting:renderWaiting,devices:renderDevices,limits:renderLimitsPage,config:function(){if(window.renderConfigPage)window.renderConfigPage(UI)},report:function(){openDayReport(false)}})[v]();var f=$('p-title');if(f)f.focus()}});
 
 function linkBtn(name,txt){var b=el('button','lk',txt||byName[name].short);b.type='button';b.onclick=function(){select(name,true)};return b}
 function select(name,user){if(!byName[name])return;backToRun();state.lastSel=name;lightRoutine(false);restoreSize();if(name!==state.sel){state.draft=DRAFTS[name]||'';state.msg=null;state.tab='about'}state.sel=name;state.stageHi=null;setLit();if(document.activeElement&&document.activeElement.closest&&!document.activeElement.closest('#panel'))opener=document.activeElement;markSel();renderSession();openPanel('session');updatePanelLive();syncWf();
@@ -736,7 +740,8 @@ function markSel(){document.querySelectorAll('.row').forEach(function(r){if(r.da
 /* a task on focus: every reason, its sessions */
 function openTask(k,back){if(!back){opener=document.activeElement;tasksCtx=null}restoreSize();state.sel=null;markSel();var ts=(k._b&&k._b.dataset.st)||(STBY[k.state]?k.state:'other');panelHead(k.ref.replace('HomeOS - ','')+': '+k.title);var b=panelBody();if(back){var bk=el('button','lk','Back to tasks');bk.type='button';bk.id='task-back';bk.onclick=function(){openTasks(tasksCtx.l,tasksCtx.st,true)};b.appendChild(bk)}var r=el('p','stl');r.innerHTML=glyph(ts,16);r.appendChild(el('span',null,STBY[ts].m));b.appendChild(r);
   b.appendChild(el('h3',null,'Why, from the board'));var u=el('ul','mdl');(k.why.length?k.why:[k.state==='can_be_taken'?'Pickable at the scan: nothing holds it back.':'It left the open board when it was finished.']).forEach(function(w){u.appendChild(el('li',null,w))});b.appendChild(u);
-  var ss=S.filter(function(s){return s.task===k.ref&&s.role!=='mother'});if(ss.length){b.appendChild(el('h3',null,'Sessions that worked it'));var ul=el('ul','links');ss.forEach(function(s){var li=el('li');li.appendChild(linkBtn(s.name));li.appendChild(el('span','nat',fm(s.t0)+' to '+fm(s.t1)));ul.appendChild(li)});b.appendChild(ul)}
+  var ss=S.filter(function(s){return s.task===k.ref&&s.role!=='mother'});var lm=ss.length?modeOf(ss[ss.length-1]):null;if(lm){var tm2=el('p','tmode');tm2.appendChild(el('b',null,'Mode: '));tm2.appendChild(document.createTextNode(lm.text+(ss.length>1?' (its latest session)':'')));b.appendChild(tm2)}
+  if(ss.length){b.appendChild(el('h3',null,'Sessions that worked it'));var ul=el('ul','links');ss.forEach(function(s){var li=el('li');li.appendChild(linkBtn(s.name));var m3=modeOf(s);li.appendChild(el('span','nat',fm(s.t0)+' to '+fm(s.t1)+(m3?', '+m3.text:'')));ul.appendChild(li)});b.appendChild(ul)}
   var nt=el('p','sub','Board facts come from the run’s scan, not from this moment of the replay.');nt.style.marginTop='10px';b.appendChild(nt);openPanel('task');var f=$('p-title');if(f)f.focus()}
 function openQueue(l,st){openTasks(l,st)}
 
@@ -752,7 +757,7 @@ function renderSession(){var s=byName[state.sel];P.textContent='';if(state.tab==
   var h=el('div','phead');var rl=el('p','rolel');rl.insertAdjacentHTML('beforeend',rolesvg(s.role,13));rl.appendChild(el('span',null,roleWord(s)+(s.role!=='mother'&&s.list?' in '+nice(s.list):'')));h.appendChild(rl);
   var g=el('h2','goal',s.goal);g.id='p-title';g.tabIndex=-1;h.appendChild(g);
   
-  var mt=el('div','meta');var bg=el('span','badge','');bg.id='stbadge';mt.appendChild(bg);
+  var mt=el('div','meta');var bg=el('span','badge','');bg.id='stbadge';mt.appendChild(bg);var mw=modeOf(s);if(mw){var mb=el('span','badge mode'+(mw.mixed?' mixed':''),mw.text);mb.id='modebadge';if(mw.why)mb.title=mw.why;mt.appendChild(mb)}
   var who=el('span',null);who.appendChild(document.createTextNode('Raised by '));if(s.started_by&&byName[s.started_by])who.appendChild(linkBtn(s.started_by));else who.appendChild(document.createTextNode('the routine'));mt.appendChild(who);
   if(s.device){var dv=el('span');dv.appendChild(document.createTextNode('on '));dv.appendChild(el('b',null,s.device));if(s.purpose)dv.title=s.purpose;mt.appendChild(dv)}
   var tm=el('span');tm.appendChild(el('b',null,fm(s.t0)));tm.appendChild(document.createTextNode(' to '));tm.appendChild(el('b',null,fm(s.t1)));mt.appendChild(tm);
@@ -818,21 +823,25 @@ function fillTokens(tp,s){if(s.transcript_missing){tp.appendChild(el('p',null,'N
   if(s.agents.length){tp.appendChild(el('h3',null,'Subagents'));var u=el('ul','mdl');s.agents.forEach(function(a){u.appendChild(el('li',null,a.name+' ('+a.models.join(', ')+'): '+usd(a.cost)))});tp.appendChild(u)}
   if(s.no_price.length)tp.appendChild(el('p','sub','No price for '+s.no_price.join(', ')+'.'));
   var note=el('p','sub',priceNote());note.style.marginTop='8px';tp.appendChild(note)}
-var TIPS={Stop:'Stop ends the headless session. It can be continued later.'};
+var TIPS={Stop:'Stop ends the headless session. It can be continued later.',takeover:'Take over stops it if it runs and keeps its task for you; then continue it in Claude.',release:'Release gives its task back to the board, so the agents may take it again.'};
 function footer(s){var f=el('div','pfoot'),c=s.controls;
-  if(!c.stop&&!c.continue_headless){if(!c.copy)f.appendChild(el('p',null,'No session id.'));else f.appendChild(el('p','sub',s.role==='master'?'A master runs in the app: copy the command to open a copy of it.':'Finished: nothing to continue headless.'));return f}
+  if(!c.stop&&!c.continue_headless&&!c.takeover&&!c.release){if(!c.copy)f.appendChild(el('p',null,'No session id.'));else f.appendChild(el('p','sub',s.role==='master'?'A master runs in the app: copy the command to open a copy of it.':'Finished: nothing to continue headless.'));return f}
   var w=el('div','cont');
   if(c.continue_headless){var lb=el('label',null,'Tell this session how to go on');lb.setAttribute('for','note');w.appendChild(lb);
     var ta=el('textarea');ta.id='note';ta.maxLength=1000;ta.placeholder='Optional note, for example: skip step 4 and report what you have';ta.value=state.draft;ta.setAttribute('aria-describedby','cont-exp cont-msg');if(state.sending)ta.readOnly=true;ta.oninput=function(){state.draft=ta.value;DRAFTS[state.sel]=ta.value;cnt()};ta.onblur=function(){if(state.rePanel){state.rePanel=false;setTimeout(function(){if(state.view==='session'&&state.sel)renderSession()},150)}};ta.onkeydown=function(e){if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();sendAction('continue')}};w.appendChild(ta);
-    var ex=el('p','explain');ex.id='cont-exp';ex.textContent='Resumes it headless, under this list\u2019s limits. Your note is added as one line to what it reads.'+(c.hint?' It may hold its task for up to 24 hours; on the command line: '+c.hint+'.':'');w.appendChild(ex)}
+    var ex=el('p','explain');ex.id='cont-exp';ex.textContent='Resumes it headless, under this list\u2019s limits. Your note is added as one line to what it reads.'+(c.release?' It holds its task until you release it.':c.takeover?' Take over to continue it yourself in Claude.':'');w.appendChild(ex)}
   var msg=el('p','msg');msg.id='cont-msg';msg.setAttribute('role','status');if(state.msg){msg.textContent=state.msg.t;msg.classList.add(state.msg.k)}w.appendChild(msg);f.appendChild(w);
   var acts=el('div','acts');
   if(c.continue_headless){var go=el('button','btn primary');go.type='button';go.id='contbtn';if(state.sending){go.appendChild(el('span','spin'));go.appendChild(document.createTextNode('Continuing\u2026'));go.disabled=true}else go.textContent='Continue headless';go.onclick=function(){sendAction('continue')};acts.appendChild(gate(go,'continue',s))}
   if(c.stop){var stop=el('button','btn','Stop');stop.id='stopbtn';stop.type='button';stop.title=TIPS.Stop;stop.disabled=state.sending;stop.onclick=function(){sendAction('stop')};acts.appendChild(gate(stop,'stop',s))}
+  /* W4-7: Take over and Release as buttons; after a takeover the next step is Continue in Claude, never a command line */
+  if(s.state==='taken-over'&&c.continue_in_claude){var cb=cmdBlock(s,'tk-');cb.classList.add('tkcont');f.insertBefore(cb,acts.parentNode===f?acts:null)}
+  if(c.takeover){var tk=el('button','btn','Take over');tk.id='takebtn';tk.type='button';tk.title=TIPS.takeover;tk.disabled=state.sending;tk.onclick=function(){sendAction('takeover')};acts.appendChild(gate(tk,'takeover',s))}
+  if(c.release){var rl=el('button','btn','Release');rl.id='relbtn';rl.type='button';rl.title=TIPS.release;rl.disabled=state.sending;rl.onclick=function(){sendAction('release')};acts.appendChild(gate(rl,'release',s))}
   var count=el('span','count');count.id='cnt';acts.appendChild(count);function cnt(){if(!ta)return;var n=ta.value.length;count.textContent=n>=800?n+' of 1000':''}cnt();f.appendChild(acts);
   return f}
 function sendAction(action){var s=byName[state.sel];if(!s||state.sending)return;var note=action==='continue'&&$('note')?$('note').value.trim():'';state.sending=true;state.msg=null;renderSession();var same=function(){return state.view==='session'&&state.sel===s.name},show=function(m){if(same()){state.msg=m;renderSession()}};
-  postJson('/api/action',{run:D.ts,name:s.name,action:action,note:note||undefined,expect_state:s.state||undefined}).then(function(r){state.sending=false;if(r.ok){DRAFTS[s.name]='';if(same())state.draft='';show({k:'ok',t:r.json&&r.json.queued?r.json.queued:action==='stop'?'Stopped.':'Accepted: it is running again.'});refresh()}else{show({k:'bad',t:(r.json&&(r.json.error||r.json.errors&&r.json.errors.join('; ')))||'Refused.'});refresh()}}).catch(function(){state.sending=false;show({k:'bad',t:'The server did not answer. Your note is kept.'})})}
+  postJson('/api/action',{run:D.ts,name:s.name,action:action,note:note||undefined,expect_state:s.state||undefined}).then(function(r){state.sending=false;if(r.ok){DRAFTS[s.name]='';if(same())state.draft='';show({k:'ok',t:action==='takeover'?'Taken over: it holds its task for you. Continue it in Claude below.':action==='release'?'Released: its task is back on the board.':r.json&&r.json.queued?r.json.queued:action==='stop'?'Stopped.':'Accepted: it is running again.'});if(action==='takeover'){TOOK[s.name]=1;s.state='taken-over';s.controls=HD.controlsFor('taken-over',s.role,s.session_id,s.task);if(same())renderSession()}if(action==='release')delete TOOK[s.name];refresh()}else{show({k:'bad',t:(r.json&&(r.json.error||r.json.errors&&r.json.errors.join('; ')))||'Refused.'});refresh()}}).catch(function(){state.sending=false;show({k:'bad',t:'The server did not answer. Your note is kept.'})})}
 function copyText(txt,btn){var done=function(){btn.textContent='Copied';setTimeout(function(){btn.textContent='Copy'},1400)};var fb=function(){var t=el('textarea');t.value=txt;document.body.appendChild(t);t.select();try{document.execCommand('copy')}catch(e){}t.remove();done()};if(navigator.clipboard&&window.isSecureContext)navigator.clipboard.writeText(txt).then(done,fb);else fb()}
 function updatePanelLive(){if(state.view==='session'&&state.sel){var s=byName[state.sel];var rs=replayState(s),b=$('stbadge');if(b){b.textContent=rs;b.className='badge st-'+rs.replace(' ','-')}
     var at=$('atreplay');if(at)at.textContent=rs+' at '+fm(state.t);
@@ -860,6 +869,78 @@ function renderEsc(focus){var ownScroll=null;panelHead('Escalations',ESC.length+
   openPanel('esc');ESC.forEach(function(e,i){var n=$('esc'+i);n.classList.toggle('fut',state.t<e.t);escNodes(e,i)});if(state.climb){var cur=$('esc'+state.climb.i);if(cur)cur.scrollIntoView({block:'nearest'})}}
 function firstPara(t){var x=t.replace(/\s+/g,' ').replace(/^(Decision on|Result for) [^:]+:\s*/,'');x=x[0].toUpperCase()+x.slice(1);if(x.length<=260)return x;var c=x.slice(0,260),i=c.lastIndexOf('. ');return i>80?c.slice(0,i+1):c.slice(0,c.lastIndexOf(' '))+'...'}
 function openEsc(i){state.sel=null;markSel();renderEsc();climb(i)}
+/* W4-10: the effective mode of a session (W1-9's record): { text, mixed, why } or null when none was recorded */
+function modeOf(s){var m=s&&(s.effective||s.mode);if(!m)return null;var why=(s.why||[]).join('; ');return{text:m==='mixed'?'Mixed'+(why?' \u00b7 '+why:''):modeWord(m),mixed:m==='mixed',why:why||null}}
+/* W4-10: both PCs side by side: each PC's newest run, its sessions with their mode, its open cards, and the spend summed over both */
+function renderDevices(keep){if(!keep){if(state.psize!=='full'&&!state.prevSize)state.prevSize=state.psize;state.psize='full';panelHead('Both PCs','Reading each PC\u2019s newest run\u2026');panelBody().id='devbody';openPanel('devices')}
+  if(!(TRX&&TRX.devicesView)){var b0=$('devbody');b0.textContent='';b0.appendChild(el('p',null,'This page has no transport that reads other PCs.'));return}
+  TRX.devicesView().then(function(vs){if(state.view!=='devices')return;var cost=function(v){if(!v.model)return 0;return HD.toHarness(v.model).sessions.reduce(function(a,s){return a+((s.tok&&s.tok.cost)||s.cost_usd||0)},0)};
+    var tot=vs.reduce(function(a,v){return a+cost(v)},0),n=vs.length;
+    panelHead('Both PCs',n+' PC'+(n===1?'':'s')+'. Spend of their newest runs together: '+usd(tot)+' at API prices.');var b=panelBody();b.id='devbody';
+    var sum=el('p','devsum');sum.appendChild(el('span',null,'Spend, all PCs'));sum.appendChild(el('b',null,usd(tot)));b.appendChild(sum);
+    var g=el('div','devgrid');vs.forEach(function(v){var c=el('section','devcol'+(v.opened?' opened':''));c.setAttribute('aria-label',v.label);
+      var h=el('h3');h.appendChild(el('span',null,v.label));h.appendChild(el('span','devst'+(v.silent?' silent':''),v.offline?'offline':v.silent?'silent':'publishing'));c.appendChild(h);
+      var bt=Date.parse(v.beat_at);c.appendChild(el('p','sub',(v.ts?'Newest run '+v.ts:'No run published')+(isFinite(bt)?', last heard '+new Date(bt).toLocaleString('en-GB',Object.assign({day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'},TZ)):'')));
+      if(v.error)c.appendChild(el('p','wnote',v.error));
+      var mine=WAIT.filter(function(w){return w.device===v.device||w.device===v.label}).length;
+      var dl=el('dl','wmeta');wField(dl,'Spend',usd(cost(v)));wField(dl,'Waiting for you',String(mine));c.appendChild(dl);
+      if(v.model){var ss=HD.toHarness(v.model).sessions.filter(function(s){return s.role!=='master'});var u=el('ul','devses');ss.forEach(function(s){var li=el('li');var nm=el('span','dn',s.name);li.appendChild(nm);li.appendChild(el('span','badge',s.state));var mo=modeOf(s);if(mo){var mb=el('span','badge mode'+(mo.mixed?' mixed':''),mo.text);li.appendChild(mb)}u.appendChild(li)});if(!ss.length)u.appendChild(el('li','sub','No session in this run.'));c.appendChild(u)}
+      if(!v.opened&&v.ts){var go=el('button','btn','Open this run');go.type='button';go.onclick=function(){location.hash='#run='+v.ts+'&device='+v.device;location.reload()};c.appendChild(go)}
+      g.appendChild(c)});b.appendChild(g)},function(e){var b1=$('devbody');if(b1){b1.textContent='';b1.appendChild(el('p','wnote','The PCs could not be read: '+String(e&&e.message||e)))}})}
+/* W4-8a/W4-8b: the day in numbers from the run's own records (runs.js countsOf); a source the run does not have says so */
+function plural(n,w){return n+' '+w+(n===1?'':'s')}
+function chips(host,o,lead){var keys=Object.keys(o||{}).sort(function(a,b){return o[b]-o[a]});if(!keys.length)return;var u=el('ul','nchips');if(lead)u.setAttribute('aria-label',lead);keys.forEach(function(k){var li=el('li');li.appendChild(el('span',null,k==='none'?'no class':k));li.appendChild(el('b',null,String(o[k])));u.appendChild(li)});host.appendChild(u)}
+function dayNumbers(h){var c=D.counts;if(!c){h.appendChild(el('p','sub','This run has no counts: it was published before the harness counted its day.'));return}
+  var row=el('dl','nrow');var cell=function(k,v,note){var d=el('div','ncell'+(/^[0-9]+$/.test(v)?'':' ntext'));d.appendChild(el('dt',null,k));var dd=el('dd');dd.appendChild(el('b',null,v));if(note)dd.appendChild(el('span','sub',note));d.appendChild(dd);row.appendChild(d)};
+  cell('Delegate cards',c.cards?String(c.cards.n):'not recorded',c.cards&&c.cards.from==='master log'?'from the master log':'');
+  cell('Guard denials',c.guard?String(c.guard.n):'no guard log',c.guard?(c.guard.exact?'exact classes':'classes read from the log text'):'');
+  cell('Classifier refusals',c.classifier?String(c.classifier.n):'not recorded',c.classifier?'Claude Code auto mode':'');
+  var mk=Object.keys(c.modes||{});cell('Sessions by mode',mk.length?mk.map(function(k){return modeWord(k)+' '+c.modes[k]}).join(', '):'none','');
+  cell('Resumes',String(c.resumes?c.resumes.n:0),c.resumes&&c.resumes.n?c.resumes.sessions.map(function(x){return x.session}).join(', '):'');
+  h.appendChild(row);
+  if(c.guard){var g=el('div','nsub');g.appendChild(el('h4',null,'Guard denials by class'+(c.guard.exact?'':' (approximate)')));chips(g,c.guard.classes,'Guard denials by class');
+    if(c.guard.rules){g.appendChild(el('h4',null,'By rule id'));chips(g,c.guard.rules,'Guard denials by rule id')}
+    var bs=Object.keys(c.guard.by_session||{});if(bs.length){g.appendChild(el('h4',null,'By session'));var u=el('ul','mdl');bs.forEach(function(n){var li=el('li');li.appendChild(byName[n]?linkBtn(n,byName[n].short):el('span',null,n));li.appendChild(document.createTextNode(': '+c.guard.by_session[n]));u.appendChild(li)});g.appendChild(u)}h.appendChild(g)}
+  if(c.classifier&&c.classifier.n){var k=el('div','nsub');k.appendChild(el('h4',null,'Classifier refusals by session'));var u2=el('ul','mdl');Object.keys(c.classifier.by_session).forEach(function(n){var li=el('li');li.appendChild(byName[n]?linkBtn(n,byName[n].short):el('span',null,n));li.appendChild(document.createTextNode(': '+c.classifier.by_session[n]));u2.appendChild(li)});k.appendChild(u2);h.appendChild(k)}
+  if(c.judges&&c.judges.length){var j=el('div','nsub');j.appendChild(el('h4',null,'Escalation judge decisions'));var u3=el('ul','mdl');c.judges.forEach(function(x){var t=Date.parse(x.at);u3.appendChild(el('li',null,(isFinite(t)?fm(t)+' ':'')+(x.session||'?')+': class '+(x.class||'not recorded')+(x.rule?', rule '+x.rule:'')+(x.verdict?', '+x.verdict:'')+(x.judge?' ('+x.judge+')':'')+(x.commands.length?' for '+x.commands.join('; '):'')))});j.appendChild(u3);h.appendChild(j)}
+  var mo=el('div','nsub');mo.appendChild(el('h4',null,'Executions by the master'));if(c.master_ops&&c.master_ops.length){var u4=el('ul','mdl');c.master_ops.forEach(function(o){var t=Date.parse(o.at);u4.appendChild(el('li',null,(isFinite(t)?fm(t)+' ':'')+(o.kind||'?')+' for '+(o.task||'?')+': '+(o.status||'?')+(o.by?' by the '+o.by:'')+(o.reason?' - '+o.reason:'')))});mo.appendChild(u4)}else mo.appendChild(el('p','sub','None: no session asked the master or the monitor to run an operation.'));h.appendChild(mo);
+  if(c.mixed&&c.mixed.length){var mx=el('div','nsub');mx.appendChild(el('h4',null,'Sessions that ran Mixed'));var u5=el('ul','mdl');c.mixed.forEach(function(x){var li=el('li');li.appendChild(byName[x.session]?linkBtn(x.session,byName[x.session].short):el('span',null,x.session));li.appendChild(document.createTextNode(': '+(x.why.length?x.why.join('; '):'no reason recorded')));u5.appendChild(li)});mx.appendChild(u5);h.appendChild(mx)}
+  if(c.doctor&&c.doctor.problems.length){var dc=el('div','nsub');dc.appendChild(el('h4',null,'Doctor at the start'));var u6=el('ul','mdl');c.doctor.problems.forEach(function(p){u6.appendChild(el('li',null,p.level+': '+p.id+' - '+p.what))});dc.appendChild(u6);h.appendChild(dc)}}
+/* W4-6 Waiting for you. Each field shows on its own; a withheld one says so and the rest still shows */
+var WH='[withheld]';
+var MODEW={ai_brain:'AI Brain',guided:'Guided',manual:'Manual',mixed:'Mixed'};function modeWord(m){return m==null?null:MODEW[m]||m}
+function waitText(v){return v===WH?null:v}
+/* W4-8a: the one health sentence (HD.healthLine); a click on "needs you" opens Waiting for you */
+function syncHealth(){var p=$('health');if(!p)return;var f=TRX&&TRX.fresh?TRX.fresh():null,h=HD.healthLine({counts:D.counts,cards:WAIT.length,fresh:f,live:LIVE,hm:fm});p.textContent='';p.classList.toggle('bad',h.problems>0);p.classList.toggle('needs',h.needs>0);
+  var i=h.text.indexOf(h.head);if(h.needs&&i===0){var m=h.head.match(/^(.*?)(\d+ needs? you)$/);if(m){if(m[1])p.appendChild(document.createTextNode(m[1]));var a=el('button','lk hneeds',m[2]);a.type='button';a.onclick=function(){opener=a;renderWaiting();var t=$('p-title');if(t)t.focus()};p.appendChild(a);p.appendChild(document.createTextNode(h.text.slice(h.head.length)));return}}p.textContent=h.text}
+function waitCount(){syncHealth();var n=$('n-wait'),b=$('nv-wait');if(!n)return;n.textContent=String(WAIT.length);b.classList.toggle('has',WAIT.length>0);b.setAttribute('aria-label','Waiting for you: '+WAIT.length+' open card'+(WAIT.length===1?'':'s'))}
+function loadWaiting(){var done=function(b){BOARDC=b;WAIT=HD.waitingCards(b,ESC);waitCount();if(state.view==='waiting')renderWaiting(true)};
+  if(TRX&&TRX.cards)TRX.cards().then(done,function(e){done({loaded:false,rows:[],error:String(e&&e.message||e)})});else done(null)}
+function wField(dl,k,v,node){if(v==null&&!node)return;dl.appendChild(el('dt',null,k));var dd=el('dd');if(node)dd.appendChild(node);else if(v===WH){dd.className='wh';dd.textContent='withheld: it looked like a card or ID number'}else dd.textContent=v;dl.appendChild(dd)}
+function wLine(cls,lead,v){if(v==null)return null;var p=el('p',cls);if(lead)p.appendChild(el('b',null,lead+' '));if(v===WH){p.appendChild(el('span','wh','withheld: it looked like a card or ID number'))}else p.appendChild(document.createTextNode(v));return p}
+function renderWaiting(keep){var sc=keep&&$('waitbody')?$('waitbody').scrollTop:0;var n=WAIT.length;
+  panelHead('Waiting for you',n?n+' open card'+(n===1?'':'s')+'. Answer each on the board; the task goes on once your answer is read.':'');var b=panelBody();b.id='waitbody';
+  if(BOARDC&&BOARDC.loaded===false)b.appendChild(el('p','sub wnote','The board could not be read'+(BOARDC.error?' ('+BOARDC.error+')':'')+': these are the cards of this run only.'));
+  if(!n){b.appendChild(el('p','wempty','Nothing is waiting for you.'));b.appendChild(el('p','sub','A card shows here when an agent needs a decision, an access or a fact only you have.'));openPanel('waiting');return}
+  WAIT.forEach(function(c,i){var a=el('article','wcard');a.id='wc'+i;
+    var ref=(c.list_name||nice(c.list))+' #'+c.num;var h=el('h3');h.appendChild(el('span','wref',c.gid?'#'+c.gid:ref));if(c.title)h.appendChild(document.createTextNode(' '+(waitText(c.title)||'')));a.appendChild(h);
+    var cn=wLine('wcan','Cannot:',c.cannot);if(cn)a.appendChild(cn);
+    if(c.reason&&c.reason!==c.cannot){var rs=wLine('wwhy',null,c.reason);a.appendChild(rs)}
+    var q=wLine('wq',null,c.question);if(q)a.appendChild(q);else a.appendChild(el('p','wq wq-none','The card records no question: read it on the board.'));
+    if(c.options.length){var ol=el('ul','wopt');c.options.forEach(function(o){var li=el('li');li.appendChild(el('span','wol',o.label===WH?'withheld':o.label));if(o.done_by)li.appendChild(el('span','wby','done by '+o.done_by));if(o.effect)li.appendChild(el('span','weff',o.effect));ol.appendChild(li)});a.appendChild(ol)}
+    var rc=wLine('wrec','Recommended:',c.recommend);if(rc)a.appendChild(rc);
+    if(c.summary&&c.summary!==c.title){var sm=wLine('wsum','The task:',c.summary);if(sm)a.appendChild(sm)}
+    if(c.facts.length){a.appendChild(el('h4',null,'Facts'));var fu=el('ul','mdl');c.facts.forEach(function(x){fu.appendChild(el('li',x===WH?'wh':null,x===WH?'withheld: it looked like a card or ID number':x))});a.appendChild(fu)}
+    if(c.tried.length){a.appendChild(el('h4',null,'Tried'));var tu=el('ol','mdl');c.tried.forEach(function(t){tu.appendChild(el('li',null,[t.step,t.outcome,t.error].filter(Boolean).join(': ')))});a.appendChild(tu)}
+    if(c.need.length){a.appendChild(el('h4',null,'Needed from you'));var nu=el('ul','mdl');c.need.forEach(function(x){nu.appendChild(el('li',null,x))});a.appendChild(nu)}
+    var dl=el('dl','wmeta');wField(dl,'Class',c.cls);wField(dl,'Rule',c.rule_id);wField(dl,'Blocked by',c.blocker);wField(dl,'Mode',modeWord(c.effective_mode));wField(dl,'Device',c.device);
+    if(c.session)wField(dl,'Session',null,byName[c.session]?linkBtn(c.session,c.session):el('span',null,c.session));
+    if(c.asked_at){var t=Date.parse(c.asked_at);wField(dl,'Asked',isFinite(t)?new Date(t).toLocaleString('en-GB',Object.assign({day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'},TZ)):c.asked_at)}
+    if(c.stopped)wField(dl,'Stopped',c.stopped);a.appendChild(dl);
+    var acts=el('div','wacts');var go=el('a','btn primary','Answer on the board');go.href=c.gid?'/board/'+encodeURIComponent(c.gid):'/board/';go.target='_blank';go.rel='noopener';acts.appendChild(go);
+    var ei=c.esc?ESC.map(function(e){return e.key}).indexOf(c.esc):-1;if(ei>=0){var eb=el('button','btn','Its escalation in this run');eb.type='button';eb.onclick=function(){openEsc(ei)};acts.appendChild(eb)}
+    if(c.source==='run')acts.appendChild(el('span','sub','from this run’s files; the board was not read'));a.appendChild(acts);b.appendChild(a)});
+  openPanel('waiting');if(sc)b.scrollTop=sc}
 function clearClimb(){document.querySelectorAll('.esc[aria-current],.ecard[aria-current]').forEach(function(n){n.removeAttribute('aria-current')})}
 function climb(i){var e=ESC[i],from=e.t-20000,to=(e.td||e.t+110000)+80000;state.playing=false;if(from<state.t)rebuild(from);else advance(from,false);state.t=from;
   clearClimb();var c=$('esc'+i);if(c){c.setAttribute('aria-current','true');c.scrollIntoView({block:'nearest'})}var ec=$('ec'+i);if(ec){ec.setAttribute('aria-current','true');ec.scrollIntoView({block:'nearest'})}
@@ -943,6 +1024,7 @@ function openDayReport(auto){
   var s0=secHead(b,'Done, with results',0);fillResults(s0);
   var s1=secHead(b,'How the day closed',0);var closed=D.day_report?(D.day_report.match(/^Closed:\s*(.*)$/m)||[])[1]:null;
   s1.appendChild(el('p','outc',LIVE?'The day is still running. This report fills as it goes; the written report comes at its close.':(closed?closed.replace(/\.$/,'').replace(/^./,function(c){return c.toUpperCase()})+'. ':'No day report was written. ')+(D.stop?'Recorded stop: '+D.stop+'. ':'')+'The last session ended '+fm(T1)+'.'));var pb=el('button','btn','Print');pb.type='button';pb.onclick=function(){window.print()};s1.appendChild(pb);
+  dayNumbers(secHead(b,'The day in numbers',0));
   var decs=D.decisions.map(function(l){var m=l.match(/^(\d\d:\d\d) ([\s\S]*)$/),t=m?m[2]:l,w=t.match(/^(mother-[a-z0-9_-]+):\s*/);return{hm:m?m[1]:'',who:w?w[1]:'master',text:w?t.slice(w[0].length):t}});
   var s2=secHead(b,'Decisions taken: '+decs.length,1);decs.forEach(function(d){var r=el('div','dec dr');r.appendChild(el('time',null,d.hm));var w=el('div');if(byName[d.who])w.appendChild(linkBtn(d.who,d.who==='master'?'Master':byName[d.who].short));var m=el('div','md');m.innerHTML=mdInline(d.text);w.appendChild(m);r.appendChild(w);s2.appendChild(r)});
   var s3=secHead(b,'Tasks done: '+day.done.length,2);day.done.forEach(function(ref){var k=TK[ref];var d=el('div','qrow');d.appendChild(el('b',null,ref.replace('HomeOS - ','')+' '));if(k)d.appendChild(document.createTextNode(k.title));var sb=el('div','meta');S.filter(function(s){return s.task===ref}).forEach(function(s){sb.appendChild(linkBtn(s.name))});d.appendChild(sb);s3.appendChild(d)});
@@ -966,10 +1048,10 @@ function reportDone(src){var out=[];if(!src)return out;var sec=String(src).split
   sec.split(/\n(?=### )/).slice(1).forEach(function(e){var ls=e.split('\n'),id=(e.match(/<!-- task:([0-9a-f-]{36}) -->/i)||[])[1]||null;out.push({id:id,head:ls[0].replace(/^### /,''),md:ls.slice(1).join('\n').replace(/<!-- task:[^>]*-->/,'').replace(/^- \[Result page\]\([^)]*\)\s*$/m,'').trim()})});return out}
 function resultMd(r){if(!r)return'Closed with no result record (by a person, or before harness v2).';var L=[];if(r.goal)L.push('**Goal:** '+r.goal,'');L.push(r.done||'(no summary)','');
   if((r.checks||[]).length)L.push('- Checks: '+r.checks.join('; '));if((r.artifacts||[]).length)L.push('- Artifacts: '+r.artifacts.map(function(a){return'['+String(a.path).replace(/[[\]]/g,'')+']('+a.url+')'}).join(', '));
-  if((r.deviations||[]).length)L.push('- Deviations: '+r.deviations.join('; '));if(r.left)L.push('- Left: '+r.left);if((r.follow_ups||[]).length)L.push('- Follow-ups: '+r.follow_ups.join(', '));
+  if((r.deviations||[]).length)L.push('- Deviations: '+r.deviations.join('; '));if(r.acceptance)L.push('- Acceptance: '+(r.acceptance.pass?'passed':'failed')+(r.acceptance.n!=null?' '+r.acceptance.n+' command'+(r.acceptance.n===1?'':'s'):'')+(r.acceptance.sha?' at '+String(r.acceptance.sha).slice(0,7):'')+(r.acceptance.at?', '+String(r.acceptance.at).slice(0,16).replace('T',' '):''));if(r.left)L.push('- Left: '+r.left);if((r.follow_ups||[]).length)L.push('- Follow-ups: '+r.follow_ups.join(', '));
   L.push('- Path: '+((r.path||[]).join(' \u2192 ')||'?')+((r.sessions||[]).length?' \u00b7 sessions: '+r.sessions.map(function(s){return s.name}).filter(Boolean).join(', '):'')+(r.cost!=null?' \u00b7 $'+r.cost:'')+(r.closed_at?' \u00b7 closed '+String(r.closed_at).slice(0,16).replace('T',' '):''));return L.join('\n')}
 function cardMd(x){var st=x.status==='done'?'Closed after a person\u2019s check (before harness v2).':x.status==='waiting'?'Finished; waited for a person\u2019s check (before harness v2).':'Finished a Do round (before harness v2); now '+(x.status||'?')+'.';return st+'\n\n'+String(x.card).replace(/\n*(## )?(Your answer|Accept \/|Needs changes)[\s\S]*$/i,'').trim()}
-function fromRow(x){return{id:x.id,head:String(x.ref||'').replace('HomeOS - ','')+(x.title?' \u00b7 '+x.title:''),md:x.result?resultMd(x.result):x.card?cardMd(x):resultMd(null)}}
+function fromRow(x){var r=x.result&&x.acceptance?Object.assign({},x.result,{acceptance:x.acceptance}):x.result;return{id:x.id,head:String(x.ref||'').replace('HomeOS - ','')+(x.title?' \u00b7 '+x.title:''),md:r?resultMd(r):x.card?cardMd(x):resultMd(null)}}
 function dayResults(){var local=function(){return reportDone(D.day_report)};if(TRX&&TRX.results)return TRX.results({day:String(D.ts).slice(0,10)}).then(function(r){return r&&r.length?r.map(fromRow):local()},function(){return local()});return Promise.resolve(local())}
 function fillResults(sec){var w=el('p','sub','Reading the results\u2026');sec.appendChild(w);dayResults().then(function(rs){w.remove();sec.querySelector('h3').textContent='Done, with results: '+rs.length;
   if(!rs.length){sec.appendChild(el('p',null,LIVE?'Nothing closed yet today. Results show here as tasks close.':'No task finished this day.'));return}
@@ -1025,12 +1107,13 @@ function switchRun(r){if(runKey(r.ts,r.device_id)===runCur||(!r.device_id&&r.ts=
 /* #211: the same no-silent-click answer as the board (#208, continueFeedback in the app core): a homeos-claude:// link with no handler opens nothing and says nothing */
 /* the install command is display text; it is built from pieces so no literal in this file reads as a path the page writes */
 var CONTINUE_WAIT=1500,DOT=String.fromCharCode(46),CONTINUE_INSTALL=['HomeOS-TasksBoard'+'Harness','tool'+'s','install-continue-handler'].join(String.fromCharCode(47))+DOT+'ps1';
-function continueFeedbackText(copy){var cmd=typeof copy==='string'&&/^claude --resume [0-9a-fA-F-]{36} --fork-session$/.test(copy)?copy:'';return{text:'Nothing opened on this computer'+DOT+' Install the handler once: powershell -File '+CONTINUE_INSTALL+(cmd?', or copy the command and run it'+DOT:DOT),command:cmd}}
-function continueWatch(copy,box){box.textContent='';var left=false,on=function(){left=true};var vis=function(){if(document.hidden)left=true};window.addEventListener('blur',on);document.addEventListener('visibilitychange',vis);
-  setTimeout(function(){window.removeEventListener('blur',on);document.removeEventListener('visibilitychange',vis);if(left||!document.hasFocus())return;var fb=continueFeedbackText(copy);box.appendChild(el('span',null,fb.text+' '));if(fb.command){var b=el('button','btn copyi','Copy');b.type='button';b.id=box.id+'-copy';b.setAttribute('aria-label','Copy the command that opens a copy of this session');b.onclick=function(){copyText(fb.command,b)};box.appendChild(b)}},CONTINUE_WAIT)}
+function continueFeedbackText(copy,ran){var cmd=typeof copy==='string'&&/^claude --resume [0-9a-fA-F-]{36} --fork-session$/.test(copy)?copy:'';ran=typeof ran==='string'&&ran?ran.slice(0,60):'';return{text:'Nothing opened on this computer'+DOT+(ran?' It ran on '+ran+': open it there'+DOT+' On '+ran+' itself, install the handler once:':' Install the handler once:')+' powershell -File '+CONTINUE_INSTALL+(cmd?', or copy the command and run it'+DOT:DOT),command:cmd}}
+function continueWatch(copy,box,ran){box.textContent='';var left=false,on=function(){left=true};var vis=function(){if(document.hidden)left=true};window.addEventListener('blur',on);document.addEventListener('visibilitychange',vis);
+  setTimeout(function(){window.removeEventListener('blur',on);document.removeEventListener('visibilitychange',vis);if(left||!document.hasFocus())return;var fb=continueFeedbackText(copy,ran);box.appendChild(el('span',null,fb.text+' '));if(fb.command){var b=el('button','btn copyi','Copy');b.type='button';b.id=box.id+'-copy';b.setAttribute('aria-label','Copy the command that opens a copy of this session');b.onclick=function(){copyText(fb.command,b)};box.appendChild(b)}},CONTINUE_WAIT)}
 /* resume and fork: never a dead end */
 function cmdBlock(s,pre){var w=el('div','cmds');var c=s.controls;if(!c.copy){w.appendChild(el('p','sub','No session id.'));return w}
-  var r=el('div','cmdr'),cm=null;if(c.continue_in_claude){var a=el('a','btn','Continue in Claude');a.href=c.continue_in_claude;a.id=pre+'claude';a.title='Opens a copy in the Claude app; the original is untouched. Needs tools/install-continue-handler.ps1. The handler refuses while it runs or holds its task.';r.appendChild(gate(a,'claude',s));cm=el('div','msg cont-fb');cm.id=pre+'claude-msg';cm.setAttribute('role','status');cm.setAttribute('aria-live','polite');a.addEventListener('click',function(){continueWatch(c.copy,cm)})}
+  var r=el('div','cmdr'),cm=null;if(c.continue_in_claude){var a=el('a','btn','Continue in Claude');a.href=c.continue_in_claude;a.id=pre+'claude';a.title=(s.ran_on?'Ran on '+s.ran_on+': opens a copy in the Claude app there; ':'Opens a copy in the Claude app; ')+'the original is untouched. Needs tools/install-continue-handler.ps1. The handler refuses while it runs or holds its task.';r.appendChild(gate(a,'claude',s));cm=el('div','msg cont-fb');cm.id=pre+'claude-msg';cm.setAttribute('role','status');cm.setAttribute('aria-live','polite');a.addEventListener('click',function(){continueWatch(c.copy,cm,s.ran_on)})}
+  if(c.continue_in_claude&&s.ran_on)r.appendChild(el('span','sub ranon','ran on '+s.ran_on));
   var b=el('button','btn copyi','Copy');b.type='button';b.id=pre+'fork';b.title='Copies: '+c.copy+'. Run it in the repo folder.';b.setAttribute('aria-label','Copy the command that opens a copy of this session');b.onclick=function(){copyText(c.copy,b)};r.appendChild(gate(b,'copy',s));w.appendChild(r);if(cm)w.appendChild(cm);return w}
 var nowKey='';
 function syncNow(){$('now').textContent=nowLine();var wk=S.filter(function(s){return s.role!=='master'&&(M.sess[s.name]||{}).working}),rec=[];for(var i=Math.min(cursor,EV.length)-1;i>=0&&rec.length<2;i--){var e=EV[i];if(e.cap&&e.t<=state.t)rec.push(e)}
@@ -1050,7 +1133,7 @@ function buildDocks(){
   buildEsc(comp('esc','Escalations',DL,['All',function(){renderEsc();var f=$('p-title');if(f)f.focus()},'Open all escalations']));var cn=el('b',null,'0');cn.id='n-esc';$('ct-esc').appendChild(cn);
   buildRuns(comp('runs','Runs',DL));
   
-  var nb=comp('now','Now',DR);var bw=el('p','budgetw');bw.id='budgetw';bw.setAttribute('role','status');bw.hidden=true;nb.appendChild(bw);var lv=el('p','nowpast','');lv.id='nowpast';nb.appendChild(lv);var cn2=el('p','sub');cn2.id='conn';cn2.hidden=true;nb.appendChild(cn2);var np=el('p');np.id='now';nb.appendChild(np);var nl=el('div','nowl');nl.id='nowl';nb.appendChild(nl);var ne=el('ul','nowe');ne.id='nowe';nb.appendChild(ne);syncNowHead();
+  var nb=comp('now','Now',DR);var bw=el('p','budgetw');bw.id='budgetw';bw.setAttribute('role','status');bw.hidden=true;nb.appendChild(bw);var lv=el('p','nowpast','');lv.id='nowpast';nb.appendChild(lv);var hl=el('p','health');hl.id='health';hl.setAttribute('role','status');nb.insertBefore(hl,nb.firstChild&&nb.firstChild.nextSibling||null);var cn2=el('p','sub');cn2.id='conn';cn2.hidden=true;nb.appendChild(cn2);var np=el('p');np.id='now';nb.appendChild(np);var nl=el('div','nowl');nl.id='nowl';nb.appendChild(nl);var ne=el('ul','nowe');ne.id='nowe';nb.appendChild(ne);syncNowHead();
   comp('queue','Queue',DR).appendChild($('qm'));
   var sb=comp('spend','Spend',DR,['Budget',function(){renderBudget();var f=$('p-title');if(f)f.focus()},'Open Budget']);var bt=el('button','spb');bt.type='button';bt.setAttribute('aria-label','Open Budget');bt.onclick=function(){opener=bt;renderBudget();var f=$('p-title');if(f)f.focus()};var tt=el('span','spt');tt.style.display='block';tt.id='sp-t';tt.appendChild(document.createTextNode('$0'));tt.appendChild(el('small',null,'at API prices'));bt.appendChild(tt);var rows=el('span');rows.style.display='block';rows.id='sp-rows';addSpendRow(rows,'master','Master, own','mcm');MOTHERS.forEach(function(n){addSpendRow(rows,byName[n].list,shortList(byName[n].list),mcOf(byName[n]))});bt.appendChild(rows);sb.appendChild(bt);
   var se=comp('sessions','Sessions',DR);var ns=el('b',null,'0');ns.id='n-ses';$('ct-sessions').appendChild(ns);se.appendChild($('tree'));var wf=el('div');wf.id='wf';STAGE.appendChild(wf);var sm=el('div');sm.id='stackm';STAGE.appendChild(sm);buildShell();syncDocks(true)}
@@ -1241,13 +1324,13 @@ function startLive(){if(liveTimer)return;state.playing=false;liveTimer=setInterv
 function stopLive(){clearInterval(liveTimer);liveTimer=0}
 var refreshing=false,refreshAgain=false,evWait=0;
 function refresh(){if(refreshing){refreshAgain=true;return}refreshing=true;getJson('/api/runs/'+D.ts).then(function(run){try{applyRun(run)}catch(e){connLine('The page could not show the latest change: '+e.message+'. Reload it.')}},function(){connLine('The server did not answer. The page keeps what it has.')}).then(function(){refreshing=false;if(refreshAgain){refreshAgain=false;refresh()}})}
-function connLine(t){var c=$('conn');if(!c)return;c.hidden=!t;c.textContent=t||''}
+function connLine(t){var c=$('conn');syncHealth();if(!c)return;c.hidden=!t;c.textContent=t||''}
 /* a change on disk: take the run again, add what is new to the scene in place, and rebuild the event stream up to now */
 function applyRun(run){if(!run)return;connLine('');var nd=HD.toHarness(run),sel=state.sel?byName[state.sel]:null,selKey=sel?sel.state+'|'+!!sel.report+'|'+sel.t1:'',wasLive=LIVE,escKey=function(){return ESC.map(function(e){return e.key+'|'+e.t+'|'+(e.decision||'')+'|'+(e.applied||'')}).join()},kEsc=escKey();
-  ['unclosed','offline','start','stop','stopped_at','usage','decisions','master_decisions','mother_decisions','escalations','tasks','day','planned','wakes','links','prices','board_at','suspects','day_report','day_report_meta','tokens_md','live','list_names','sessions'].forEach(function(k){D[k]=nd[k]});ESC=D.escalations;
+  ['counts','unclosed','offline','start','stop','stopped_at','usage','decisions','master_decisions','mother_decisions','escalations','tasks','day','planned','wakes','links','prices','board_at','suspects','day_report','day_report_meta','tokens_md','live','list_names','sessions'].forEach(function(k){D[k]=nd[k]});ESC=D.escalations;
   var fresh=[];nd.sessions.forEach(function(s){if(byName[s.name])fillSession(byName[s.name],s);else fresh.push(addSession(s))});
   fresh.forEach(function(s){if(s.role!=='mother'||s.restart_of||MOTHER_OF[s.list])return;noteMother(s);MCI[s.name]=(MOTHERS.length-1)%4;LISTS.push(s.list)});
-  loadTasks();loadDecisions();LIVE=nd.live;T1=calcT1();BASE=(T1-T0)/80000;buildReplayEvents();
+  loadTasks();loadDecisions();loadWaiting();LIVE=nd.live;T1=calcT1();BASE=(T1-T0)/80000;buildReplayEvents();
   if(LIVE)state.t=T1;else if(wasLive)state.t=T1;
   MAXG=maxPerGroup();
   fresh.forEach(function(s){if(MOTHERS.indexOf(s.name)<0)return;var l=s.list;addQmRow(l,$('qm'));addBlock(s.name,MOTHERS.indexOf(s.name));addSpendRow($('sp-rows'),l,shortList(l),mcOf(s));addTreeGroup(s.name)});
@@ -1301,11 +1384,11 @@ window.addEventListener('hashchange',function(){var rm=location.hash.match(/run=
 function measure(){W=innerWidth;H=innerHeight;G.mob=W<760;placeDocks();DPR=Math.min(devicePixelRatio||1,1.5);cv.width=W*DPR;cv.height=H*DPR;applySize();readPos();bakeScene();req()}
 var rz;window.addEventListener('resize',function(){clearTimeout(rz);rz=setTimeout(measure,120)});
 reduce.addEventListener('change',function(){stopPlay()});
-M=newModel();buildStage();buildTree();buildDocks();buildLegend();M=newModel();modelDirty=true;syncScene();
+M=newModel();buildStage();buildTree();buildDocks();buildLegend();M=newModel();modelDirty=true;syncScene();loadWaiting();setInterval(function(){if(!document.hidden)loadWaiting()},60000);
 viewLabel();buildWf();applyLayout();measure();syncTransport();
 setT(T1,false);setPlayLabel();
 var dl=fromHash();if(dl)select(dl);
-var tm=location.hash.match(/[#&]task=([0-9a-f-]{36})/i);if(tm)openResult(tm[1]);else if(/[#&]view=report\b/.test(location.hash))openDayReport(true);
+var tm=location.hash.match(/[#&]task=([0-9a-f-]{36})/i);if(tm)openResult(tm[1]);else if(/[#&]view=report\b/.test(location.hash))openDayReport(true);else if(/[#&]view=waiting\b/.test(location.hash))renderWaiting();else if(/[#&]view=devices\b/.test(location.hash))renderDevices();
 syncTime();
 if(LIVE)startLive();
 connectEvents();pollBudget();setInterval(pollBudget,60000);

@@ -55,11 +55,11 @@ test('limitScopes: the Workload machine scope (mothers at once, db/036) is one c
   assert.equal(R.limitScopes(view, { scope: 'machine', payload: { max_mothers: 2 }, base_hash: null })[0].base_hash, 'm0', 'falls back to the view hash');
 });
 
-test('verdict: Continue in Claude greyed, Copy allowed; silent, controls off, owners of the list, the PC owner for the master and defaults', () => {
+test('verdict: Continue in Claude live (W4-7a), Copy allowed; silent, controls off, owners of the list, the PC owner for the master and defaults', () => {
   const now = Date.parse('2026-11-09T12:00:00Z');
   const dev = { label: 'Laptop', owner_id: 'me', beat_at: new Date(now - 30000).toISOString(), state: 'running', controls: true };
   const ctx = { device: dev, me: 'me', roles: { [L1]: 'owner', [L2]: 'editor' }, sessionList: { 'do-a-1': L1, 'do-b-1': L2 }, limits: { rows: [{ slug: 'a', list_id: L1 }, { slug: 'b', list_id: L2 }] }, now };
-  assert.match(R.verdict(ctx, 'claude', { name: 'do-a-1' }), /needs this computer/);
+  assert.equal(R.verdict(ctx, 'claude', { name: 'do-a-1' }), null, 'W4-7a: Continue in Claude is live on the web');
   assert.equal(R.verdict(ctx, 'copy', { name: 'do-a-1' }), null);
   assert.equal(R.verdict(ctx, 'stop', { name: 'do-a-1', list: 'a' }), null);
   assert.match(R.verdict(ctx, 'stop', { name: 'do-b-1', list: 'b' }), /only the owners of b/);
@@ -79,12 +79,13 @@ test('verdict: Continue in Claude greyed, Copy allowed; silent, controls off, ow
   assert.match(R.verdict({ ...ctx, device: null }, 'stop', { name: 'do-a-1' }), /no PC/);
 });
 
-test('verdict: Copy is allowed on the web (the command is in the published model); Continue in Claude needs this computer', () => {
+test('verdict: Copy is allowed on the web (the command is in the published model); Continue in Claude is live (HomeOS W4-7a)', () => {
   const now = Date.parse('2026-11-09T12:00:00Z');
   const ctx = { device: { label: 'Laptop', owner_id: 'me', beat_at: new Date(now - 30000).toISOString(), state: 'running', controls: true }, me: 'x', roles: {}, sessionList: {}, limits: null, now };
   assert.equal(R.verdict(ctx, 'copy', { name: 'do-a-1' }), null);
   assert.equal(R.verdict({ ...ctx, device: null }, 'copy', { name: 'do-a-1' }), null, 'even with no PC');
-  assert.equal(R.verdict(ctx, 'claude', { name: 'do-a-1' }), 'needs this computer (run the local page)');
+  assert.equal(R.verdict(ctx, 'claude', { name: 'do-a-1' }), null, 'the handler on the PC where it ran opens it');
+  assert.equal(R.verdict({ ...ctx, device: { ...ctx.device, beat_at: null } }, 'claude', { name: 'do-a-1' }), null, 'a silent publisher does not grey it: no command goes through the database');
 });
 
 test('configAnswer (db/041): no waiting state; fresh lists and budgets over the published copy; limits from the own row', () => {

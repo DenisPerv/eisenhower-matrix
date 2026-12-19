@@ -34,6 +34,10 @@
     return {
       stop: !!sid && worker && running,
       continue_headless: !!sid && worker && ["stopped", "taken-over", "failed", "timeout", "lost", "stuck"].includes(state),
+      // W4-7: the two buttons of spawn.js takeover and release (harness-actions.js SESSION_ACTIONS, db/031 action check); takeover stops a
+      // running one first, release gives a paused one's task back to the board
+      takeover: !!sid && worker && ["running", "starting", "stopped", "failed", "timeout", "lost", "stuck"].includes(state),
+      release: !!sid && worker && ["stopped", "taken-over"].includes(state),
       continue_in_claude: sid && task && (role === "do" || role === "plan") ? continueUrl(sid, task) : null,
       copy: sid ? `claude --resume ${sid} --fork-session` : null,
       hint,
@@ -106,11 +110,11 @@
       const ended = running ? null : s.ended_at || (s.stats && s.stats.last_at) || started;
       const list = s.list || (s.role === "mother" ? listOfMother(s.name) : null);
       return { name: s.name, role: s.role, parent: s.parent, started_by: s.parent, state: s.state, task: s.task, tasks: s.tasks || [], goal: s.goal, title: s.title, model: s.model, list,
-        started_at: started, ended_at: ended, session_id: s.session_id, resume: s.resume, attempt: s.attempt || 0, result_of: s.result_of || [],
+        started_at: started, ended_at: ended, session_id: s.session_id, resume: s.resume, attempt: s.attempt || 0, result_of: s.result_of || [], mode: s.mode || null, effective: s.effective || null, why: Array.isArray(s.why) ? s.why : [], permission_denials: s.permission_denials == null ? null : s.permission_denials,
         active: (s.stats && s.stats.active) || [], tok: tokOf(s.stats), own_requests: s.stats ? s.stats.requests : 0, sub_requests: s.stats ? s.stats.subagent_requests : 0,
         tools: s.stats ? s.stats.tools : null, context: s.stats ? s.stats.context : null, spend: (s.stats && s.stats.spend) || [], by_model: (s.stats && s.stats.by_model) || {},
         no_price: (s.stats && s.stats.no_price) || [], agents: (s.stats && s.stats.agents) || [], report: report || null, brief: bf.body || null,
-        meta, device: (meta && meta.device) || s.device || null, purpose: (meta && meta.purpose) || null, files: { record: pickMeta(normMeta(s.meta), normMeta(s._meta)), brief: pickMeta(normMeta(s.brief_meta), bf.meta), report: report ? report.meta || null : null },
+        meta, device: (meta && meta.device) || s.device || null, purpose: (meta && meta.purpose) || null, files: { record: pickMeta(normMeta(s.meta), normMeta(s._meta)), brief: pickMeta(normMeta(s.brief_meta), bf.meta, normMeta(s.files_meta && s.files_meta.brief)), report: (report && report.meta) || normMeta(s.files_meta && s.files_meta.report) || null },   // W4-8: runs.js gives a stripped file's block in files_meta
         transcript_missing: !s.stats, cost_usd: s.cost_usd || null, restart_of: null, controls: controlsFor(s.state, s.role, s.session_id, s.task) };
     });
     const master = out.find((s) => s.name === "master");
@@ -142,6 +146,7 @@
       const cause = (String(ef.body).split(/\r?\n/).find((l) => l.trim() && !/^Task: #\d+\b/.test(l)) || "").replace(/^#+\s*/, "").trim();
       return { key: e.file, list: e.list, n: String(e.num), t: td && t > td ? td - 60000 : t, td, fixed: !!(td && t > td), origin: e.origin, mother: first[e.list] || e.mother, cause,
         raw: ef.body, decision: dec ? dec.text : null, applied: e.decision && e.applied ? af.body : null, by: dec && /master-/.test(dec.text) ? "the master" : "not recorded",
+        card: e.card && typeof e.card === "object" ? e.card : null, device: e.device || (e.card && e.card.device) || null, gid: e.gid || null,
         meta: pickMeta(normMeta(e.meta), ef.meta), decision_meta: e.decision ? pickMeta(normMeta(e.decision.meta), df.meta) : e.applied ? pickMeta(normMeta(e.applied.meta), af.meta) : null };
     }).sort((a, b) => a.t - b.t);
 
@@ -149,7 +154,67 @@
     return { ts: run.ts, live: !run.unclosed && out.some((s) => LIVE_STATES.includes(s.state)), unclosed: !!run.unclosed, offline: !!run.offline, start: run.start, stop: run.stop, stopped_at: run.stopped_at, usage: run.usage || [], usage_start: run.usage_start,
       decisions: run.decisions || [], master_decisions: run.master_decisions || [], mother_decisions: run.mother_decisions || {}, escalations, tasks, day: run.day, planned: run.planned || {},
       wakes: run.wakes, links: (run.links || []).map((l) => (l && l.meta ? { ...l, meta: normMeta(l.meta) } : l)), prices: run.prices || {}, board_at: run.board ? run.board.at : null, suspects: run.board ? run.board.suspects || [] : [],
-      day_report: dr.body == null ? null : dr.body, day_report_meta: pickMeta(normMeta(run.day_report_meta), dr.meta), tokens_md: run.tokens_md, sessions: out, list_names };
+      counts: run.counts || null, day_report: dr.body == null ? null : dr.body, day_report_meta: pickMeta(normMeta(run.day_report_meta), dr.meta), tokens_md: run.tokens_md, sessions: out, list_names };
+  }
+
+  // W4-6 "Waiting for you": the open Delegate cards, one entry each. board: rows the reader could read from the board (transport cards():
+  // { id, gid, num, title, list_id, list_slug, list_name, status, delegate: ai.delegate, decision: details.decision, body_md }), so a card
+  // raised on a PC that is silent now still shows; board.loaded true means the board answered. esc: the opened run's escalations (toHarness),
+  // whose card (escalate-<list>-<n>.json) adds what the board row lacks (device, session) and stands in for the board when it cannot be read.
+  // Every field is taken on its own: a missing or withheld one stays null and the rest still shows. Nothing is invented.
+  const str = (v, n = 4000) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  function recommendOf(body) {
+    const m = /^\s*(?:\*\*)?Recommended:?(?:\*\*)?\s*(.+)$/im.exec(String(body || ""));
+    return m ? m[1].replace(/\*\*/g, "").trim().slice(0, 600) : null;
+  }
+  function cardEntry(d, extra) {
+    d = d && typeof d === "object" ? d : {};
+    const opts = arr(d.options).map((o) => (typeof o === "string" ? { label: o } : o && typeof o === "object" ? { label: str(o.label, 300), done_by: str(o.done_by, 20), effect: str(o.effect, 300), question: o.question || null } : null)).filter((o) => o && o.label);
+    const tried = arr(d.tried).map((t) => (typeof t === "string" ? { step: t } : t && typeof t === "object" ? { step: str(t.step, 300), outcome: str(t.outcome, 120), error: str(t.error, 400), at: str(t.at, 40) } : null)).filter((t) => t && (t.step || t.outcome));
+    const need = d.need && typeof d.need === "object" ? Object.keys(d.need).filter((k) => str(d.need[k])).map((k) => k + ": " + str(d.need[k], 300)) : [];
+    return Object.assign({ cannot: str(d.cannot, 300), reason: str(d.reason, 1000), summary: str(d.summary, 600), question: str(d.question, 2000), options: opts,
+      recommend: str(d.recommend, 600), cls: str(d.class, 12), rule_id: str(d.rule_id, 80), effective_mode: str(d.effective_mode, 40), blocker: str(d.blocker, 20), stopped: str(d.stopped, 600),
+      facts: arr(d.facts).map((x) => str(x, 600)).filter(Boolean), tried, need, device: str(d.device, 60) || str(d.host, 60), session: str(d.session, 120), asked_at: str(d.at, 40), yesno: !!d.yesno }, extra);
+  }
+  function waitingCards(board, esc) {
+    const out = [], seen = {}, byKey = {};
+    const key = (list, n) => String(list || "") + "#" + String(n == null ? "" : n);
+    for (const e of esc || []) if (e && e.card) byKey[key(e.list, e.n)] = e;
+    for (const r of arr(board && board.rows ? board.rows : board)) {
+      if (!r || !r.delegate || r.delegate.card !== true || r.delegate.returned_at) continue;
+      const k = key(r.list_slug, r.num), e = byKey[k], c = e ? cardEntry(e.card, {}) : null;
+      const x = cardEntry(r.delegate, { key: k, source: "board", id: r.id || null, gid: r.gid != null ? String(r.gid) : null, num: r.num, list: r.list_slug || null, list_name: r.list_name || null, title: str(r.title, 300) });
+      if (!x.recommend) x.recommend = recommendOf(r.body_md);
+      if (c) for (const f of ["device", "session", "rule_id", "cls", "effective_mode", "recommend", "question", "cannot", "summary"]) if (!x[f] && c[f]) x[f] = c[f];
+      if (c) for (const f of ["facts", "tried", "options", "need"]) if (!x[f].length && c[f].length) x[f] = c[f];
+      if (r.decision && r.decision.label_1 && !x.options.length) x.options = [{ label: str(r.decision.label_1, 80) }, { label: str(r.decision.label_0, 80) }].filter((o) => o.label);
+      x.esc = e ? e.key : null;
+      seen[k] = 1; out.push(x);
+    }
+    const boardRead = !!(board && board.loaded);
+    for (const e of esc || []) {
+      const k = e ? key(e.list, e.n) : "";
+      if (!e || !e.card || seen[k] || e.decision || boardRead) continue;   // the board answered: a card it does not list is answered
+      const t = e.card.task || {};
+      out.push(cardEntry(e.card, { key: k, source: "run", id: t.id || null, gid: e.gid || (t.gid != null ? String(t.gid) : null), num: Number(e.n), list: e.list, list_name: null, title: str(t.title, 300), esc: e.key }));
+    }
+    return out.sort((a, b) => String(a.asked_at || "").localeCompare(String(b.asked_at || "")));
+  }
+
+  // W4-8a, Annex P Q10: the one health sentence. counts: the run's counts (doctor, stalls); cards: open cards waiting for the person;
+  // fresh: { at, fail_at, fail, silent } from the transport (the device's last push, its error, a silent PC); live: stalls count only while
+  // the day runs (a closed day's stalls are history). hm: ms -> "HH:MM". { text, problems, needs }: "Harness ok · data from 12:41" or
+  // "2 problems, 1 needs you · data from 12:41 · last push failed 12:43".
+  function healthLine({ counts, cards = 0, fresh = null, live = false, hm = (ms) => new Date(ms).toISOString().slice(11, 16) } = {}) {
+    const c = counts || {}, f = fresh || {};
+    const doc = c.doctor && c.doctor.ok === false ? Math.max(1, (c.doctor.problems || []).filter((p) => p.level === "fail").length) : 0;
+    const problems = doc + (live && c.stalls ? c.stalls.n || 0 : 0) + (f.fail ? 1 : 0) + (f.silent ? 1 : 0);
+    const head = !problems && !cards ? "Harness ok" : [problems ? problems + " problem" + (problems === 1 ? "" : "s") : null, cards ? cards + " need" + (cards === 1 ? "s" : "") + " you" : null].filter(Boolean).join(", ");
+    const parts = [head];
+    if (f.at != null && Number.isFinite(f.at)) parts.push("data from " + hm(f.at));
+    if (f.fail) parts.push("last push failed" + (f.fail_at != null && Number.isFinite(f.fail_at) ? " " + hm(f.fail_at) : ""));
+    return { text: parts.join(" · "), problems, needs: cards, head };
   }
 
   // A control the page cannot carry out now (the web copy, #45 decision 5): greyed, not disabled, so it keeps hover and keyboard focus; a click
@@ -182,5 +247,5 @@
     return wrap;
   }
 
-  return { KIND_KEYS, LOCAL_HINT, fileMeta, jsonMeta, normMeta, pickMeta, metaLine, reportWithMeta, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
+  return { KIND_KEYS, LOCAL_HINT, healthLine, waitingCards, recommendOf, cardEntry, fileMeta, jsonMeta, normMeta, pickMeta, metaLine, reportWithMeta, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
 });
