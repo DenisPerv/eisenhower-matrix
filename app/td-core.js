@@ -657,6 +657,20 @@
       chip: (stale ? 'stale · ' : '') + holder + (host ? ' · ' + host : ''),
       line: (stale ? 'Stale: ' : 'Held by ') + holder + (host ? ' on ' + host : '') + (age ? ' · ' + age : '') + (stale ? ' · its lease ran out; the next scan frees it' : '') };
   }
+  // W4-5b (HomeOS W2-12, C17; children.js, fault.js): where an agent-made task came from, ai.origin { child, parent_gid, reason, key, by | session,
+  // plan_version }. line: "made by <session> · reason <reason> · from plan v<n> of #<parent gid>" (the plan part only when recorded); null for a
+  // task a person made (no origin)
+  function originOf(t) {
+    const o = t && isPlain(t.ai) && isPlain(t.ai.origin) ? t.ai.origin : null;
+    if (!o) return null;
+    const str = (x, n) => typeof x === 'string' ? x.trim().slice(0, n) : '';
+    const gid = /^\d{1,9}$/.test(String(o.parent_gid === undefined || o.parent_gid === null ? '' : o.parent_gid)) ? String(o.parent_gid) : '';
+    const reason = str(o.reason, 40), by = str(o.by, 120) || str(o.session, 120);
+    if (!gid && !reason) return null;
+    const pv = Number.isInteger(o.plan_version) && o.plan_version > 0 ? o.plan_version : null;
+    return { child: o.child === true, parentGid: gid, reason, by, planVersion: pv,
+      line: 'made by ' + (by || 'an agent') + (reason ? ' · reason ' + reason : '') + (pv ? ' · from plan v' + pv + (gid ? ' of #' + gid : '') : gid ? ' · from #' + gid : '') };
+  }
   // the question before a person's move, completion or cancel of a held task ('' when nobody holds it, or the lease is stale)
   function leaseWarn(t, nowMs, verb) {
     const v = leaseView(t, nowMs);
@@ -2190,7 +2204,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,

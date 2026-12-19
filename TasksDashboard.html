@@ -1644,6 +1644,8 @@ dialog .dec-decl textarea{width:100%;min-height:56px;padding:8px 12px;border:1px
 .dec .cbrow{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s3);font:400 13px var(--font);color:var(--ink)}
 dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--accent)}
 .dec .dec-wd{margin-top:var(--s3);font:400 14px/1.5 var(--font)}
+/* W4-5b: the reason of an agent-made child */
+.lk-chip .lk-why{font:500 11px var(--ui);color:var(--ink3)}
 /* W4-3: the holder chip and line */
 .tb.lease.stale{color:var(--warn-ink)}
 .note.flease.stale{border-left-color:var(--warn-ink)}
@@ -2329,6 +2331,20 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     return { holder, host, until: l.until, ageMin, stale, person: l.held_by_person === true,
       chip: (stale ? 'stale · ' : '') + holder + (host ? ' · ' + host : ''),
       line: (stale ? 'Stale: ' : 'Held by ') + holder + (host ? ' on ' + host : '') + (age ? ' · ' + age : '') + (stale ? ' · its lease ran out; the next scan frees it' : '') };
+  }
+  // W4-5b (HomeOS W2-12, C17; children.js, fault.js): where an agent-made task came from, ai.origin { child, parent_gid, reason, key, by | session,
+  // plan_version }. line: "made by <session> · reason <reason> · from plan v<n> of #<parent gid>" (the plan part only when recorded); null for a
+  // task a person made (no origin)
+  function originOf(t) {
+    const o = t && isPlain(t.ai) && isPlain(t.ai.origin) ? t.ai.origin : null;
+    if (!o) return null;
+    const str = (x, n) => typeof x === 'string' ? x.trim().slice(0, n) : '';
+    const gid = /^\d{1,9}$/.test(String(o.parent_gid === undefined || o.parent_gid === null ? '' : o.parent_gid)) ? String(o.parent_gid) : '';
+    const reason = str(o.reason, 40), by = str(o.by, 120) || str(o.session, 120);
+    if (!gid && !reason) return null;
+    const pv = Number.isInteger(o.plan_version) && o.plan_version > 0 ? o.plan_version : null;
+    return { child: o.child === true, parentGid: gid, reason, by, planVersion: pv,
+      line: 'made by ' + (by || 'an agent') + (reason ? ' · reason ' + reason : '') + (pv ? ' · from plan v' + pv + (gid ? ' of #' + gid : '') : gid ? ' · from #' + gid : '') };
   }
   // the question before a person's move, completion or cancel of a held task ('' when nobody holds it, or the lease is stale)
   function leaseWarn(t, nowMs, verb) {
@@ -3863,7 +3879,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
@@ -4797,7 +4813,8 @@ function cardHtml(t, q, g) {
   const linkBadges = (wt.length ? '<span class="tb wt" title="Waiting for ' + esc(wt.map(x => ref(x) + ' ' + plain(x.title)).join(', ')) + '"><span class="wl">Waiting for&nbsp;</span><span class="ws" aria-hidden="true">Wait&nbsp;</span>' + wt.length + '</span>' : '') +
     (pg ? '<span class="tb pg" title="' + pg.done + ' of ' + pg.total + ' subtasks done">' + pg.done + '/' + pg.total + '<i style="--p:' + Math.round(100 * pg.done / pg.total) + '%"></i></span>' : '');
   const lv = C.leaseView(t, Date.now());   // W4-3: the holder chip
-  const badges = '<span class="tbs">' + linkBadges + (lv ? '<span class="tb lease' + (lv.stale ? ' stale' : '') + '" title="' + esc(lv.line) + '">' + esc(lv.chip) + '</span>' : '') + (lowConf(t) ? '<span class="tb ai" title="Added by an assistant with low confidence' + (t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : '') + '; check it">check</span>' : '') +
+  const ogc = g && g.depth ? C.originOf(t) : null;   // W4-5b: an agent-made child drawn under its parent carries its reason
+  const badges = '<span class="tbs">' + linkBadges + (lv ? '<span class="tb lease' + (lv.stale ? ' stale' : '') + '" title="' + esc(lv.line) + '">' + esc(lv.chip) + '</span>' : '') + (ogc && ogc.reason ? '<span class="tb why" title="' + esc(ogc.line) + '">' + esc(ogc.reason) + '</span>' : '') + (lowConf(t) ? '<span class="tb ai" title="Added by an assistant with low confidence' + (t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : '') + '; check it">check</span>' : '') +
     (C.awaitingCheck(t) ? '<span class="tb check">waits for your check</span>' : C.awaitingDeploy(t) ? '<span class="tb check">waits for its deploy</span>' : t.status !== 'open' && !C.CLOSED.includes(t.status) ? '<span class="tb">' + esc(t.status.replace('_', ' ')) + '</span>' : '') +
     (t.category !== 'task' && C.showSource(L, st.list !== 'all') ? '<span class="tb">' + esc(CATS[t.category] ? CATS[t.category].name : t.category) + '</span>' : '') + '</span>';
   const num = L.number ? '<button class="ref" data-copy="' + t.id + '" aria-label="Copy number ' + ref(t) + '">' + ref(t) + '</button>' : '<span></span>';
@@ -5632,6 +5649,9 @@ function openTask(id, quad, opts) {
   const decHtml = dec || dqOn || dv ? '<section class="dec fdec" id="fdx" aria-labelledby="fdx-h"></section>' : '';
   // W4-3: who holds the task, on which device, the heartbeat's age; stale when the lease ran out
   const lvw = t && !o.preview ? C.leaseView(t, Date.now()) : null;
+  // W4-5b: where an agent-made task came from (C.originOf)
+  const ogw = t && !o.preview ? C.originOf(t) : null;
+  const originHtml = ogw ? '<p class="note forigin" role="note">' + esc(ogw.line.charAt(0).toUpperCase() + ogw.line.slice(1)) + '</p>' : '';
   const leaseHtml = lvw ? '<p class="note flease' + (lvw.stale ? ' stale' : '') + '" role="note">' + esc(lvw.line) + '</p>' : '';
   // W4-2 (db/052): Approve plan for a household person who may edit the task, a fallback when no master runs (C.planReadyOf)
   const planV = t && !o.preview ? C.planReadyOf(t) : null;
@@ -5685,7 +5705,7 @@ function openTask(id, quad, opts) {
       // Find a tag (round 3): its own block; it filters every tag list block wherever they stand
       case 'tagsearch': return tlAny ? '<div class="tagsrch"><input id="tg-q" class="tg-q" type="text" role="searchbox" placeholder="Find a tag" aria-label="Find a tag" autocomplete="off" spellcheck="false" maxlength="40"></div>' : '';
       case 'autonomy': return autoHtml;
-      case 'decision': return leaseHtml + decHtml + planHtml;
+      case 'decision': return originHtml + leaseHtml + decHtml + planHtml;
       case 'format': return '<div class="fbar has-q">' + fmtHtml + quadHtml + whoHtml + '</div>';
       case 'description': return '<div class="flabel-row"><div class="flabel" id="fn-l">Description</div></div>' + readHtml +
         '<textarea class="rt fraw" id="fn" rows="3" aria-labelledby="fn-l"' + (readFirst ? ' hidden' : '') + (editable ? '' : ' readonly') + '>' + esc(notesBase) + '</textarea>';
@@ -6000,6 +6020,7 @@ function openTask(id, quad, opts) {
     // tags round: chips only (no "Waiting for …" note, no "N subtasks still open" line: the chips say it); an open predecessor's
     // chip is .waiting (amber, the board's Waiting badge colour)
     const chip = (role, x) => { const w = role === 'pred' && !C.CLOSED.includes(x.status); return '<span class="lk-chip lk-' + role + (C.CLOSED.includes(x.status) ? ' closed' : '') + (w ? ' waiting' : '') + '" data-role="' + role + '" title="' + (w ? LK_WAIT_TITLE : ROLE_KIND[role] + ' · ' + esc(label(x.list))) + '"><span class="lk-g" aria-hidden="true">' + ROLE_GLYPH[role] + '</span><span class="sr">' + ROLE_KIND[role] + (w ? ', not done yet' : '') + ': </span><span class="k">' + esc(ref(x)) + '</span> ' + esc(plain(x.title)) +
+      (() => { const og = role === 'child' ? C.originOf(x) : null; return og && og.reason ? ' <span class="lk-why" title="' + esc(og.line) + '">' + esc(og.reason) + '</span>' : ''; })() +   // W4-5b: an agent-made child's reason
       (editable ? '<button type="button" class="lk-x" data-lk-del="' + role + '|' + x.id + '" aria-label="Remove link to ' + esc(plain(x.title)) + '">×</button>' : '') + '</span>'; };
     const chips = C.LINK_ROLES.map(role => ofRole(ix, role).map(id => by[id]).filter(Boolean).map(x => chip(role, x)).join('') +
       pend.filter(p => p.op === 'new' && p.role === role).map(p => '<span class="lk-chip lk-' + role + ' new" data-role="' + role + '"><span class="lk-g" aria-hidden="true">' + ROLE_GLYPH[role] + '</span><span class="sr">' + ROLE_KIND[role] + ': </span><span class="k">new</span> ' + esc(p.title) + '<button type="button" class="lk-x" data-lk-delnew="' + pend.indexOf(p) + '" aria-label="Do not create ' + esc(p.title) + '">×</button></span>').join('')).join('');

@@ -323,3 +323,19 @@ test('W4-3 leaseView, leaseWarn and the host on continueLink', () => {
   for (const v2 of ["'move it'", "'complete it'", "'cancel it'"]) { assert.ok(web.includes(v2), 'web ' + v2); assert.ok(app.includes(v2), 'app ' + v2); }
   assert.match(web, /C\.leaseView\(t, Date\.now\(\)\)/); assert.match(app, /C\.leaseView\(t, Date\.now\(\)\)/);
 });
+
+test('W4-5b originOf: the origin line of an agent-made child or repair task; null for a task a person made', () => {
+  const kid = { ai: { origin: { child: true, parent_gid: '1000', parent_id: 'p', reason: 'decomposition', key: 'collector', by: 'plan-l-1', at: '2026-12-18T10:00:00Z' } } };
+  assert.equal(C.originOf(kid).line, 'made by plan-l-1 · reason decomposition · from #1000');
+  assert.equal(C.originOf({ ai: { origin: Object.assign({}, kid.ai.origin, { plan_version: 2 }) } }).line, 'made by plan-l-1 · reason decomposition · from plan v2 of #1000');
+  const rep = C.originOf({ ai: { origin: { parent_gid: '9610', reason: 'blocker', session: 'mother-homeos-voice-satellites' } } });
+  assert.equal(rep.line, 'made by mother-homeos-voice-satellites · reason blocker · from #9610');
+  assert.equal(rep.child, false);
+  assert.equal(C.originOf({ ai: { origin: { parent_gid: 'x;y' } } }), null, 'a bad gid and no reason');
+  assert.equal(C.originOf({ ai: {} }), null);
+  assert.equal(C.originOf(null), null);
+  const web = readFileSync(new URL('../TasksDashboard.html', import.meta.url), 'utf8'), app = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+  assert.match(web, /role === 'child' \? C\.originOf\(x\)/, 'the reason chip in the subtask list');
+  assert.match(web, /g && g\.depth \? C\.originOf\(t\)/, 'the reason on a grouped child card');
+  assert.match(web, /forigin/); assert.match(app, /forigin/);
+});

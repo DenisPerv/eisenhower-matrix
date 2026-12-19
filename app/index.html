@@ -1631,6 +1631,7 @@ function openTask(id, swap, draft) {
   $('#task-body').innerHTML = `
     ${lowConf(t) ? `<p class="note info">Added by an assistant with low confidence${t.aiConfidence !== null ? ` (${t.aiConfidence.toFixed(2)})` : ''}. Check the list and the text.</p>` : ''}
     ${closed ? `<div class="banner">${ic('lock')}<span>${t.status === 'done' ? 'Done' : 'Cancelled'}${t.doneAt ? ' ' + ymd(t.doneAt) : ''}. Restore it from Me, Archive, to change it.</span></div>` : ''}
+    ${(() => { const og = C.originOf(t); return og ? '<p class="note info forigin">' + esc(og.line.charAt(0).toUpperCase() + og.line.slice(1)) + '</p>' : ''; })()}
     ${(() => { const lv = C.leaseView(t, Date.now()); return lv ? '<p class="note info flease">' + esc(lv.line) + '</p>' : ''; })()}
     ${C.awaitingCheck(t) ? '<p class="note info">' + esc(C.checkWaitNote(t)) + '</p>' : C.awaitingDeploy(t) ? '<p class="note info">Accepted: waits for its deploy, then closes by itself.</p>' : ''}
     <div class="note" id="t-conflict" role="alert" hidden></div>
