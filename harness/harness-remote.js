@@ -289,7 +289,18 @@
     var body = text ? C.setAnswer(t.notes, text) : null;
     var fields = value !== null ? C.answerDecision(t, value, who && who.handle, nowIso) : null;
     if (value !== null && !fields) return { error: 'This card cannot take an answer any more: open it on the board.' };
-    return { approve: !decl && pa && pa.approve ? m.plan : null, body: body !== null && body !== t.notes ? body : null, fields: fields, value: value };
+    return { approve: !decl && pa && pa.approve ? m.plan : null, body: body !== null && body !== t.notes ? body : null, fields: fields, value: value, text: text };
+  }
+  // after approve_plan (db/052): it appends "Approved by <name> · plan v<n> · <time>" to the end of the body, which is inside ## Your answer.
+  // The answers go there on the row approve_plan wrote, with that line kept after them (a re-read would see the section filled and drop
+  // the answers: bug found in the person's test of #26, 2026-12-19, card #12604). plan: answerPlan's result on the row before the approval
+  var APPROVED_LINE = /^Approved by .* · plan v\d+ · /;
+  function afterApproval(r2, plan, C, who, nowIso) {
+    var t = cardTask(r2), sec = C.answerSection(t.notes), kept = sec ? sec.text.split('\n').filter(function (l) { return APPROVED_LINE.test(l.trim()); }) : [];
+    var text = [plan.text || ''].concat(kept).filter(Boolean).join('\n\n');
+    var body = text ? C.setAnswer(t.notes, text) : null;
+    var fields = plan.value !== null && plan.value !== undefined ? C.answerDecision(t, plan.value, who && who.handle, nowIso) : null;
+    return { approve: plan.approve, body: body !== null && body !== t.notes ? body : null, fields: fields, value: plan.value, text: text };
   }
   // a save that met another answer: the board's sentence (C.answeredMeanwhile), the db/053 refusal, or a plain "changed" line
   function meanwhileText(C, remoteRow, mine, err, names) {
@@ -302,7 +313,7 @@
   }
 
   // ---------- the browser side ----------
-  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { cardTask: cardTask, answerModel: answerModel, answerOfQ: answerOfQ, answerPlan: answerPlan, meanwhileText: meanwhileText, WITHHELD: WITHHELD, SILENT_MS: SILENT_MS, clockOffset: clockOffset, partsAtHead: partsAtHead, freshness: freshness, hhmm: hhmm, lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, runRows: runRows, pickRun: pickRun, runHash: runHash, commandArgs: commandArgs, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave, UI_APP: UI_APP, UI_KEYS: UI_KEYS, mirrorPlan: mirrorPlan }; return; }
+  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { afterApproval: afterApproval, cardTask: cardTask, answerModel: answerModel, answerOfQ: answerOfQ, answerPlan: answerPlan, meanwhileText: meanwhileText, WITHHELD: WITHHELD, SILENT_MS: SILENT_MS, clockOffset: clockOffset, partsAtHead: partsAtHead, freshness: freshness, hhmm: hhmm, lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, runRows: runRows, pickRun: pickRun, runHash: runHash, commandArgs: commandArgs, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave, UI_APP: UI_APP, UI_KEYS: UI_KEYS, mirrorPlan: mirrorPlan }; return; }
   var W = window, CFG = null, session = null, me = null, device = null, devices = {}, heads = [], roles = {}, lastLimits = null, sessionList = {}, headAt = {};
   var offsetMs = 0, offsetAt = 0, readAt = null, DEV_COLS = 'device,label,owner_id,beat_at,state,controls', DEV_COLS_W3 = DEV_COLS + ',last_push_at,last_push_error,code', devCols = DEV_COLS_W3;
   var dbNow = function () { return Date.now() + offsetMs; };   // W3-2: the database's clock
@@ -665,13 +676,13 @@
       var first = plan.approve ? rpc('approve_plan', { p_id: r.id, p_version: r.version }).then(function () { return readCard(r.id); }) : Promise.resolve(r);
       return first.then(function (r2) {
         if (!r2) return { ok: false, text: 'The card is gone.' };
-        if (plan.approve) { fresh = r2; plan = answerPlan(r2, input, C, who, new Date(dbNow()).toISOString()); if (plan.error && plan.error !== 'already answered') return { ok: false, text: 'Plan approved; the answer was not sent: ' + plan.error }; }
-        if (plan.error || (!plan.body && !plan.fields)) return { ok: true, text: plan.approve ? 'Plan v' + (answerModel(r, C, who).plan || '') + ' approved. A Do session may start it.' : 'Nothing to send.' };
+        if (plan.approve) { fresh = r2; plan = afterApproval(r2, plan, C, who, new Date(dbNow()).toISOString()); }
+        if (!plan.body && !plan.fields) return { ok: true, text: plan.approve ? 'Plan v' + plan.approve + ' approved. A Do session may start it.' : 'Nothing to send.' };
         var patch = {};
         if (plan.body) patch.body_md = plan.body;
         if (plan.fields) { patch.details = plan.fields.details; if (plan.fields.status) patch.status = plan.fields.status; }
         return rest('items?id=eq.' + q(r2.id) + '&version=eq.' + q(r2.version), { method: 'PATCH', body: patch, prefer: 'return=representation' }).then(function (rows) {
-          if (rows && rows.length === 1) return { ok: true, text: plan.fields && plan.fields.status === 'done' ? 'Answered. The card is closed; the task moves on at the next check.' : 'Answered. The task goes on once your answer is read.' };
+          if (rows && rows.length === 1) return { ok: true, text: (plan.approve ? 'Plan v' + plan.approve + ' approved. ' : '') + (plan.fields && plan.fields.status === 'done' ? 'Answered. The card is closed; the task moves on at the next check.' : 'Answered. The task goes on once your answer is read.') };
           return readCard(r2.id).then(function (r3) { return { ok: false, meanwhile: true, text: meanwhileText(C, r3, plan.fields, null, names) }; });
         }, function (e) {
           if (e.code === '22023' && /already answered/i.test(e.message || '')) return { ok: false, meanwhile: true, text: meanwhileText(C, null, null, e, names) };

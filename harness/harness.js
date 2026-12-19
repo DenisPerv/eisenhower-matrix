@@ -953,12 +953,13 @@ function ansInput(st){return{answers:st.a,free:st.free,decline:st.decl?{reason:s
 function drawAns(box,c,row,m,focus){var st=ANS[c.id]||(ANS[c.id]={a:[],free:'',decl:false,reason:'',msg:null,sending:false});box.textContent='';
   var msg=function(){if(st.msg){var p=el('p','wst '+(st.msg.ok?'ok':'bad'),st.msg.t);p.setAttribute('role','status');box.appendChild(p)}};
   if(m.mode==='board'){box.appendChild(el('p','sub wans-why',m.why.charAt(0).toUpperCase()+m.why.slice(1)+'.'));var gb=box.parentNode&&box.parentNode.querySelector('.wacts a.btn');if(gb){gb.className='btn primary';gb.textContent='Answer on the board'}msg();return}
+  if(st.sent&&m.mode==='form'){box.appendChild(el('p','wans-done','Sent.'));msg();return}
   if(m.mode==='answered'){var d=el('p','wans-done');d.appendChild(el('b',null,'Answered: '));d.appendChild(document.createTextNode(m.text));box.appendChild(d);msg();return}
   var uid='wa-'+String(c.id).replace(/[^a-z0-9]/gi,'').slice(-12);box.id=uid;var hd=el('h4',null,'Your answer');hd.id=uid+'-h';box.setAttribute('role','group');box.setAttribute('aria-labelledby',hd.id);box.appendChild(hd);
   var redraw=function(f){drawAns(box,c,row,m,f)};
   var send=function(value){if(st.sending)return;st.sending=true;st.msg={ok:true,t:'Sending\u2026'};redraw();
     var inp=ansInput(st);if(value!=null)inp.value=value;
-    TRX.answer(row,inp).then(function(r){st.sending=false;st.msg={ok:!!r.ok,t:r.text};if(r.ok||r.meanwhile){st.a=[];st.free='';st.decl=false;st.reason='';loadWaiting()}redraw()},function(e){st.sending=false;st.msg={ok:false,t:'Not sent: '+String(e&&e.message||e)+'. Your answer is kept.'};redraw()})};
+    TRX.answer(row,inp).then(function(r){st.sending=false;st.msg={ok:!!r.ok,t:r.text};if(r.ok)st.sent=true;if(r.ok||r.meanwhile){st.a=[];st.free='';st.decl=false;st.reason='';loadWaiting()}redraw()},function(e){st.sending=false;st.msg={ok:false,t:'Not sent: '+String(e&&e.message||e)+'. Your answer is kept.'};redraw()})};
   if(!st.decl){m.questions.forEach(function(q,i){var fs=el('fieldset','wqf'+(q.plan?' wqf-plan':''));var lg=el('legend',null,(m.own>1&&!q.plan?(i+1)+'. ':'')+q.q);fs.appendChild(lg);(q.more||[]).forEach(function(x){fs.appendChild(el('p','sub',x))});
     var a=st.a[i]||(st.a[i]={pick:null,own:''}),nm=uid+'-q'+i;
     var own=function(){var t=el('input','wown-t');t.type='text';t.maxLength=500;t.autocomplete='off';t.placeholder='Write your answer';t.value=a.own||'';t.id=nm+'-own';t.setAttribute('aria-label','Own answer to: '+q.q);t.oninput=function(){a.own=t.value;sync()};t.onkeydown=function(e){if(e.key==='Enter')e.preventDefault()};return t};

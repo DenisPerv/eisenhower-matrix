@@ -59,6 +59,18 @@ test('answerPlan: Approve on the plan question asks for approve_plan first', () 
   assert.doesNotMatch(p.body, /Changes needed/);
 });
 
+test('afterApproval: approve_plan appended its line inside ## Your answer; the answers still go there, the line kept after them (#12604)', () => {
+  const r = row(), p = R.answerPlan(r, { answers: [{ pick: 0 }, { own: 'voice-archive' }, { pick: 0 }] }, C, HOUSE, NOW);
+  assert.equal(p.approve, 2);
+  const line = 'Approved by Maksym · plan v2 · 2026-12-19 22:50';
+  const r2 = row({ version: 8, body_md: r.body_md.replace(/\s+$/, '') + '\n\n' + line, approval: { plan_version: 2 } });
+  assert.equal(R.answerModel(r2, C, HOUSE).mode, 'answered', 'the reason the answers were dropped: the section looks filled');
+  const a = R.afterApproval(r2, p, C, HOUSE, NOW);
+  assert.equal(a.body, C.setAnswer(r2.body_md, '1. A) 2\n2. voice-archive\n\n' + line));
+  assert.equal((a.body.match(/Approved by/g) || []).length, 1);
+  assert.equal(a.fields, null);
+});
+
 test('answerPlan: Decline writes the board decline text; a two-answer card gets answerDecision (status done, who, when)', () => {
   const dec = { decision: { kind: 'delegate', label_1: 'Send answer', label_0: 'Decline', answer: null } };
   const p = R.answerPlan(row({ details: dec }), { decline: { reason: 'not now' } }, C, HOUSE, NOW);
