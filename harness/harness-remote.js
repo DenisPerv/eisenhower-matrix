@@ -77,7 +77,10 @@
   // may this reader press this control now? null = yes, else the reason after "Not available on the web page" (decisions 2 and 5)
   function verdict(ctx, action, s, extra) {
     var dev = ctx.device, label = dev ? dev.label : 'the PC';
-    if (action === 'claude') return 'needs this computer (run the local page)';
+    // HomeOS W4-7a (Q13 B): Continue in Claude is a homeos-claude:// link the handler on the PC where the session ran opens; the web
+    // cannot tell which PC this browser is on, so the link stays live, its title names that PC, and on any other computer the #211
+    // answer says "ran on <PC>, open it there" (harness.js continueFeedbackText)
+    if (action === 'claude') return null;
     if (action === 'copy') return null;   // the command text is in the published model; copying it needs no PC
     if (!dev) return 'no PC publishes this run';
     if (ctx.readAt != null && ctx.now - ctx.readAt > SILENT_MS) return "the page's data is from " + hhmm(ctx.readAt) + ': it cannot read the database now';
