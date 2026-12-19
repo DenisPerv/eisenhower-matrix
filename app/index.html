@@ -1931,7 +1931,7 @@ async function createList(v) {
   const bad = more ? (await D.saveListSettings(r.list.id, more)).errs : [];
   setList(r.list.id); closeDlg('dlg-lists'); animateCards = true; renderAll(); toast(bad.length ? `Created ${r.list.name}; not saved: ${bad.join(' ')}` : `Created ${r.list.name}.`);
 }
-/* harness configurations T23 (web: newListMoreHtml, newListMoreSave): New list asks, optionally, Autonomy (default Mixed), intake defaults
+/* harness configurations T23 (web: newListMoreHtml, newListMoreSave): New list asks, optionally, Autonomy (default AI Brain, db/044), intake defaults
    and the list brief; saved after the list exists through TDData.saveListSettings (household people only) */
 function nlMoreHtml() {
   return `<details class="nlmore" id="nl-more"><summary>Autonomy and list brief (optional)</summary>
@@ -1975,7 +1975,7 @@ async function openListSettings(id) {
     <div class="amtrack" aria-hidden="true">${C.AUTONOMY_PICK.map(m => `<span data-tr="${m}"></span>`).join('')}</div>
     <fieldset class="amodes"><legend class="vh">Autonomy mode</legend>${modes}</fieldset>
     <p class="note info" id="lset-brain" hidden>E0 still always comes to you. Never decided by an agent: ${C.E0_ITEMS.map(esc).join('; ')}.</p>
-    <p class="hint">${row.autonomy_set_at ? `Set by ${esc(personName(row.autonomy_set_by))} · ${ymd(new Date(row.autonomy_set_at))}` : 'Not set yet: Mixed is the default.'}</p>
+    <p class="hint">${row.autonomy_set_at ? `Set by ${esc(personName(row.autonomy_set_by))} · ${ymd(new Date(row.autonomy_set_at))}` : 'Not set yet: AI Brain is the default.'}</p>
     <h3 class="lset-h3">Intake defaults</h3><p class="hint">Asked once for the list, not for every task.</p>${hh ? '' : `<p class="note info">${esc(C.AUTONOMY_HOUSEHOLD)}</p>`}
     <label class="cbline"><input type="checkbox" id="lset-e2e"${base.e2e ? ' checked' : ''}${dis}> Agent runs end-to-end tests</label>
     <label class="field"><span>Project folder</span><input class="inp" id="lset-dir" maxlength="${C.PROJECT_DIR_MAX}" autocomplete="off" spellcheck="false" placeholder="D:\\Projects\\App" value="${esc(base.dir)}" aria-describedby="lset-dir-h"${dis}></label>

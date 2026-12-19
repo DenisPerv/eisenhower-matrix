@@ -6994,7 +6994,7 @@ function openNewList() {
   // round 3 P1, F1: Enter in the name (or on the check box) is Create; the form's first button is Cancel, which Enter would press
   dlg.querySelector('form').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); go.click(); } });
 }
-// harness configurations T23: New list asks, optionally, what List settings edit: Autonomy (default Mixed), intake defaults and the list
+// harness configurations T23: New list asks, optionally, what List settings edit: Autonomy (default AI Brain, db/044), intake defaults and the list
 // brief (Decisions one per line, each saved with today's date and the person's name; Naming convention; Base project instruction; Concept
 // of work). Household people only (the RPCs refuse anyone else); saved after the list exists, each through its RPC
 function newListMoreHtml() {
@@ -7159,7 +7159,7 @@ async function openListSettings(id, opener) {
     tg: $('#ls-tg').checked, stage: base.stage, cap: $('#ls-cap') ? $('#ls-cap').value.trim() : base.cap,
     brief: Object.assign({ decisions: decs.join('\n') }, ...C.BRIEF_FIELDS.map(x => ({ [x.key]: $('#ls-b-' + x.key).value.trim() }))), dir: $('#ls-dir').value.trim() });
   const dirty = () => JSON.stringify(cur()) !== JSON.stringify(base);
-  const setBy = () => { $('#ls-set-by').textContent = r.autonomy_set_at ? 'Set by ' + personName(r.autonomy_set_by) + ' · ' + longDay(Date.parse(r.autonomy_set_at)) : 'Not set yet: Mixed is the default.'; };
+  const setBy = () => { $('#ls-set-by').textContent = r.autonomy_set_at ? 'Set by ' + personName(r.autonomy_set_by) + ' · ' + longDay(Date.parse(r.autonomy_set_at)) : 'Not set yet: AI Brain is the default.'; };
   const sync = () => {
     const c = cur();
     $('#ls-brain').hidden = c.mode !== 'ai_brain';
