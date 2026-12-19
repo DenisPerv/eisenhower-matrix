@@ -10,7 +10,8 @@
 --     or the first one after a successful push). The 3-argument harness_beat (031) stays for older publishers.
 --   * harness_now() returns the database time for any signed-in reader (the page's clock offset).
 --   * harness_push raises PT409 for a stale seq, never 40001 (.claude/rules/tasksdb.md; 035 already did, and 031 still holds
---     the 40001 body, so this file is the newest definer). The body is 049's with only the last_push_at line added.
+--     the 40001 body, so this file is the newest definer). The body is 035's with only the last_push_at line added (a part's
+--     list is checked with has_list_role of the caller, as in 035: one shared agent login since A4 v2, 2026-12-19).
 -- Re-run 031, then 035, 049 and this file, after 003 (003 revokes the column grants and 031 the function bodies). Additive and
 -- re-runnable. Rollback: 050_down_harness_fresh.sql. Selftest: 928_selftest_harness_fresh.sql.
 
@@ -48,7 +49,7 @@ begin
     if k !~ '^(household|list:[0-9a-f-]{36}|feed:[a-z0-9_-]{1,60}:\d{1,3})$' then raise exception 'bad part %', k using errcode = '22023'; end if;
     if k = 'household' and v_list is not null then raise exception 'the household part has no list' using errcode = '22023'; end if;
     if k like 'list:%' and v_list is distinct from substr(k, 6)::uuid then raise exception 'part % names another list', k using errcode = '22023'; end if;
-    if v_list is not null and not public.harness_list_ok(v_list) then
+    if v_list is not null and not public.has_list_role(v_list, array['owner', 'editor', 'contributor', 'viewer']) then
       raise exception 'no role on the list of part %', k using errcode = '42501';
     end if;
     v_bytes := octet_length((v -> 'body')::text);

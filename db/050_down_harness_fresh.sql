@@ -1,7 +1,7 @@
 -- db/050_down_harness_fresh.sql: rollback of 050_harness_fresh.sql. Drops the 4-argument harness_beat and harness_now, puts
--- 049's harness_push back (no last_push_at; PT409 stays) and drops the three device columns (their values are lost). The
--- 3-argument harness_beat is untouched. Run it before 049_down_device_writers.sql. Idempotent. After it: 003, 011, the 012
--- policy block, 031, 035, 049 and the selftests (928 then fails by design).
+-- 035's harness_push back (no last_push_at; PT409 stays) and drops the three device columns (their values are lost). The
+-- 3-argument harness_beat is untouched. Independent of 049_down_device_binding.sql. Idempotent. After it: 003, 011, the 012
+-- policy block, 031, 035, 036, 038, 049 and the selftests (928 then fails by design).
 
 drop function if exists public.harness_beat(text, text, boolean, text);
 drop function if exists public.harness_now();
@@ -36,7 +36,7 @@ begin
     if k !~ '^(household|list:[0-9a-f-]{36}|feed:[a-z0-9_-]{1,60}:\d{1,3})$' then raise exception 'bad part %', k using errcode = '22023'; end if;
     if k = 'household' and v_list is not null then raise exception 'the household part has no list' using errcode = '22023'; end if;
     if k like 'list:%' and v_list is distinct from substr(k, 6)::uuid then raise exception 'part % names another list', k using errcode = '22023'; end if;
-    if v_list is not null and not public.harness_list_ok(v_list) then
+    if v_list is not null and not public.has_list_role(v_list, array['owner', 'editor', 'contributor', 'viewer']) then
       raise exception 'no role on the list of part %', k using errcode = '42501';
     end if;
     v_bytes := octet_length((v -> 'body')::text);

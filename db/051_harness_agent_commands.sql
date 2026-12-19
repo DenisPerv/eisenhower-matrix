@@ -6,7 +6,8 @@
 --     (the existing checks need both), has no note, payload or base_hash, and a run_ts of the minute it was asked.
 --   * result_json jsonb (8 KB at most) holds the PC's result unchanged: the watcher's result file.
 --   * harness_agent_rights (login, action, target): the allow-list, no API role may read or write it. Seeded by
---     harness_seed_agent_rights(): every device's own agent login (049's "homeos-agent+<device>@" pattern) may ask
+--     harness_seed_agent_rights(): every agent login that writes a device (harness_devices.writer_id; today the one shared
+--     homeos-agent, A4 v2 2026-12-19) may ask
 --     restart_service for voice-server, voice-server-staging, telegram-server, local-llm, devices-agent and harness-web.
 --     Never 'all': a restart of every service stays a person's tap.
 --   * harness_agent_request(p_device, p_action, p_target, p_idem): security definer, for an agent login (profiles.kind agent)
@@ -50,7 +51,7 @@ create table if not exists public.harness_agent_rights (
 alter table public.harness_agent_rights enable row level security;
 revoke all on public.harness_agent_rights from public, anon, authenticated;
 
--- every device's own agent login may restart the named services; returns how many rights were added
+-- every agent login that writes a device may restart the named services; returns how many rights were added
 create or replace function public.harness_seed_agent_rights() returns int
 language plpgsql security definer set search_path = '' as $$
 declare n int;
@@ -58,8 +59,7 @@ begin
   insert into public.harness_agent_rights (login, action, target)
   select distinct p.id, 'restart_service', t
     from public.harness_devices d
-    join public.profiles p on p.kind = 'agent'
-                          and split_part(lower(coalesce(p.email, '')), '@', 1) = 'homeos-agent+' || lower(d.device)
+    join public.profiles p on p.id = d.writer_id and p.kind = 'agent'
    cross join unnest(array['voice-server', 'voice-server-staging', 'telegram-server', 'local-llm', 'devices-agent', 'harness-web']) as t
   on conflict do nothing;
   get diagnostics n = row_count;

@@ -1,12 +1,12 @@
 -- db/929_selftest_agent_commands.sql: selftest of db/051 (agent commands, the remote service restart) as admin SQL. Rolls
 -- everything back and reports "SELFTEST <n> of <n> passed (rolled back). Failures: none" as the error text, like 900-928.
--- Cases: S the allow-list seed (device logins only, re-runnable, never 'all'); Q requests (a person refused, an agent without
+-- Cases: S the allow-list seed (device writer logins only, re-runnable, never 'all'); Q requests (a person refused, an agent without
 -- a right refused, a row as described, idempotent, a target off the list, the hourly limit, a silent device, the people's
 -- harness_request refuses restart_service); T take (taken once, the right checked again); D done with result_json (size,
 -- writer); R recover never returns a restart and marks it unknown; L a late result is accepted once, with json, within 30
 -- minutes; V who reads the row; G grants.
--- Fixtures: H1 (household person), LA and LB (device logins homeos-agent+st-ac-a@ and +st-ac-b@, writers of devices st-ac-a
--- and st-ac-b), AX (an agent with no right, not household). Device st-ac-c (written by LA) never beats.
+-- Fixtures: H1 (household person), LA and LB (two agent logins, writers of devices st-ac-a and st-ac-b; in the household one
+-- shared login writes both, the selftest uses two to tell requester from writer), AX (an agent with no right, not household). Device st-ac-c (written by LA) never beats.
 -- Run after 051, 003, 011, the 012 policy block, 031, 035, 036, 049, 050, 051 again and 900-928.
 
 do $do$
@@ -50,7 +50,7 @@ begin
     ('st-ac-c', 'Test PC C', la, h1, null, 'offline', false);
 
   -- ---------- S: the allow-list ----------
-  perform public._ac_chk('S1 the seed gives the two device logins six services each', public.harness_seed_agent_rights()::text, '12');
+  perform public._ac_chk('S1 the seed gives the two writer logins six services each', public.harness_seed_agent_rights()::text, '12');
   perform public._ac_chk('S2 a second seed adds nothing', public.harness_seed_agent_rights()::text, '0');
   perform public._ac_chk('S3 no right for an agent outside the pattern', (select count(*)::text from public.harness_agent_rights where login = ax), '0');
   perform public._ac_chk('S4 never all', public._ac(format($q$insert into public.harness_agent_rights values (%L, 'restart_service', 'all')$q$, la)), 'ERR 23514%');
