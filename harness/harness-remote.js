@@ -322,22 +322,25 @@
   function household(ts, field) {
     return rest('harness_parts?select=v:body->' + field + '&device=eq.' + q(device) + '&run_ts=eq.' + q(ts) + '&part=eq.household').then(function (r) { return r && r[0] ? r[0].v : null; });
   }
-  function readRun(ts, again) {
-    return rest('harness_parts?select=part,list_id,seq,body&device=eq.' + q(device) + '&run_ts=eq.' + q(ts) + '&part=not.like.' + q('feed:*')).then(function (rows) {
-      var h = headOf(ts), at = partsAtHead(rows, h);
-      if (at.newer && !again) return loadHeads().then(function () { return readRun(ts, true); });   // W3-2: a push came in between: its head first
+  // HomeOS W4-10: dev reads another PC's run (Both PCs); the opened run's device by default
+  function readRun(ts, again, dev) {
+    dev = dev || device;
+    var mine = dev === device, hsOf = function () { return heads.filter(function (h) { return h.device === dev; }); }, offNow = function () { return deviceOffline(devices[dev], hsOf(), dbNow()); };
+    return rest('harness_parts?select=part,list_id,seq,body&device=eq.' + q(dev) + '&run_ts=eq.' + q(ts) + '&part=not.like.' + q('feed:*')).then(function (rows) {
+      var h = hsOf().filter(function (x) { return x.run_ts === ts; })[0] || null, at = partsAtHead(rows, h);
+      if (at.newer && !again) return loadHeads().then(function () { return readRun(ts, true, dev); });   // W3-2: a push came in between: its head first
       rows = at.rows;
       var want = h && h.head && Array.isArray(h.head.parts) ? h.head.parts : null, parts = {};
       rows = (rows || []).filter(function (r) { return !want || want.indexOf(r.part) >= 0; });   // C3: only the parts the head names
       rows.forEach(function (r) { parts[r.part] = r.body; });
       Object.assign(sessionList, sessionLists(rows));
       var m = merge(parts);
-      if (m.limits_view) lastLimits = m.limits_view;
+      if (m.limits_view && mine) lastLimits = m.limits_view;
       delete m.budget; delete m.limits_view; delete m.config;   // config: GET /api/config reads it on its own
-      m.ts = m.ts || ts; m.at = h && h.head ? h.head.at || null : null; headAt[ts] = h ? h.seq : null;
+      m.ts = m.ts || ts; m.at = h && h.head ? h.head.at || null : null; if (mine) headAt[ts] = h ? h.seq : null;
       var hr = (h && h.head && h.head.run) || {};
-      if (!m.day_report && !hr.stopped && (offlineNow() || hr.unclosed)) {   // T7: not closed and nobody publishing: never Live
-        m.live = false; m.unclosed = true; m.offline = offlineNow();
+      if (!m.day_report && !hr.stopped && (offNow() || hr.unclosed)) {   // T7: not closed and nobody publishing: never Live
+        m.live = false; m.unclosed = true; m.offline = offNow();
         (m.sessions || []).forEach(function (x) { if (x && (x.state === 'running' || x.state === 'starting')) x.state = 'lost'; });
       }
       if (!rows.length) throw new Error('no data of this run on the web yet');
@@ -476,7 +479,7 @@
 
   // HomeOS harness v2 T6: ai.result of the day's closed tasks and of one task, read with the reader's own sign-in (RLS: only lists they see),
   // so the Day report shows both devices' work. ITEM_RESULT names the columns; result is ai->result.
-  var ITEM_RESULT = 'id,num,title,list_id,status,completed_at,result:ai->result,card:ai->check->>card_body,check_at:ai->check->>at';
+  var ITEM_RESULT = 'id,num,title,list_id,status,completed_at,result:ai->result,acceptance:ai->acceptance,card:ai->check->>card_body,check_at:ai->check->>at';
   function listNames() { return rest('lists?select=id,name'); }
   function results(o) {
     var w = dayWindow(o && o.day);
@@ -490,7 +493,7 @@
   function taskResult(id) {
     if (!/^[0-9a-f-]{36}$/i.test(String(id || ''))) return Promise.resolve(null);
     return ready.then(function () { return Promise.all([rest('items?select=' + ITEM_RESULT + '&id=eq.' + q(id) + '&deleted_at=is.null'), listNames()]); })
-      .then(function (x) { var it = (x[0] || [])[0]; if (!it) return null; var name = ((x[1] || []).filter(function (l) { return l.id === it.list_id; })[0] || {}).name || '?'; return { id: it.id, ref: name + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result || null, card: it.card || null, status: it.status || null }; });
+      .then(function (x) { var it = (x[0] || [])[0]; if (!it) return null; var name = ((x[1] || []).filter(function (l) { return l.id === it.list_id; })[0] || {}).name || '?'; return { id: it.id, ref: name + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result || null, acceptance: it.acceptance || null, card: it.card || null, status: it.status || null }; });
   }
 
   // HomeOS W4-6: the open Delegate cards for "Waiting for you", read from the board with the reader's own sign-in (RLS: only lists they see),
@@ -512,6 +515,22 @@
 
   // rpc and ready: the Configurations page (config.js) writes Autonomy, intake and budgets with this origin's sign-in through them
   // #207 opened(): the run this page shows, { device, label } (header, Runs mark, Configurations heading)
+  // HomeOS W4-10: every PC side by side: its row, its newest run and that run's model (read with the reader's own sign-in, so each list part
+  // is what this reader may see). [{ device, label, beat_at, silent, offline, opened, ts, model, error }], the opened run's PC first.
+  function devicesView() {
+    return ready.then(function () { return Promise.all([loadHeads(), loadDevices()]); }).then(function () {
+      var now = dbNow(), ids = Object.keys(devices);
+      heads.forEach(function (h) { if (ids.indexOf(h.device) < 0) ids.push(h.device); });
+      ids.sort(function (a, b) { return a === device ? -1 : b === device ? 1 : a.localeCompare(b); });
+      return Promise.all(ids.map(function (id) {
+        var hs = heads.filter(function (h) { return h.device === id; }).sort(byNewest), h = hs[0] || null, d = devices[id] || null;
+        var v = { device: id, label: (d || {}).label || id, beat_at: d ? d.beat_at : null, silent: !d || !d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running',
+          offline: deviceOffline(d, hs, now), opened: id === device, ts: h ? h.run_ts : null, model: null };
+        if (!h) return v;
+        return readRun(h.run_ts, false, id).then(function (m) { v.model = m; return v; }, function (e) { v.error = friendly(e); return v; });
+      }));
+    });
+  }
   // HomeOS W4-8a: what the health sentence needs of the opened run's PC, on the database's clock
   function fresh() {
     var d = devices[device], h = myHeads()[0];
@@ -521,5 +540,5 @@
     return { at: isNaN(at) ? null : at, fail: d.last_push_error || null, fail_at: m ? Date.parse(m[1]) : null, silent: !d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running' };
   }
   function opened() { return device ? { device: device, label: (devices[device] || {}).label || device } : null; }
-  W.HarnessTransport = { cards: cards, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
+  W.HarnessTransport = { devicesView: devicesView, cards: cards, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();
