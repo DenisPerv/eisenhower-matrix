@@ -110,11 +110,11 @@
       const ended = running ? null : s.ended_at || (s.stats && s.stats.last_at) || started;
       const list = s.list || (s.role === "mother" ? listOfMother(s.name) : null);
       return { name: s.name, role: s.role, parent: s.parent, started_by: s.parent, state: s.state, task: s.task, tasks: s.tasks || [], goal: s.goal, title: s.title, model: s.model, list,
-        started_at: started, ended_at: ended, session_id: s.session_id, resume: s.resume, attempt: s.attempt || 0, result_of: s.result_of || [],
+        started_at: started, ended_at: ended, session_id: s.session_id, resume: s.resume, attempt: s.attempt || 0, result_of: s.result_of || [], mode: s.mode || null, effective: s.effective || null, why: Array.isArray(s.why) ? s.why : [], permission_denials: s.permission_denials == null ? null : s.permission_denials,
         active: (s.stats && s.stats.active) || [], tok: tokOf(s.stats), own_requests: s.stats ? s.stats.requests : 0, sub_requests: s.stats ? s.stats.subagent_requests : 0,
         tools: s.stats ? s.stats.tools : null, context: s.stats ? s.stats.context : null, spend: (s.stats && s.stats.spend) || [], by_model: (s.stats && s.stats.by_model) || {},
         no_price: (s.stats && s.stats.no_price) || [], agents: (s.stats && s.stats.agents) || [], report: report || null, brief: bf.body || null,
-        meta, device: (meta && meta.device) || s.device || null, purpose: (meta && meta.purpose) || null, files: { record: pickMeta(normMeta(s.meta), normMeta(s._meta)), brief: pickMeta(normMeta(s.brief_meta), bf.meta), report: report ? report.meta || null : null },
+        meta, device: (meta && meta.device) || s.device || null, purpose: (meta && meta.purpose) || null, files: { record: pickMeta(normMeta(s.meta), normMeta(s._meta)), brief: pickMeta(normMeta(s.brief_meta), bf.meta, normMeta(s.files_meta && s.files_meta.brief)), report: (report && report.meta) || normMeta(s.files_meta && s.files_meta.report) || null },   // W4-8: runs.js gives a stripped file's block in files_meta
         transcript_missing: !s.stats, cost_usd: s.cost_usd || null, restart_of: null, controls: controlsFor(s.state, s.role, s.session_id, s.task) };
     });
     const master = out.find((s) => s.name === "master");
@@ -154,7 +154,7 @@
     return { ts: run.ts, live: !run.unclosed && out.some((s) => LIVE_STATES.includes(s.state)), unclosed: !!run.unclosed, offline: !!run.offline, start: run.start, stop: run.stop, stopped_at: run.stopped_at, usage: run.usage || [], usage_start: run.usage_start,
       decisions: run.decisions || [], master_decisions: run.master_decisions || [], mother_decisions: run.mother_decisions || {}, escalations, tasks, day: run.day, planned: run.planned || {},
       wakes: run.wakes, links: (run.links || []).map((l) => (l && l.meta ? { ...l, meta: normMeta(l.meta) } : l)), prices: run.prices || {}, board_at: run.board ? run.board.at : null, suspects: run.board ? run.board.suspects || [] : [],
-      day_report: dr.body == null ? null : dr.body, day_report_meta: pickMeta(normMeta(run.day_report_meta), dr.meta), tokens_md: run.tokens_md, sessions: out, list_names };
+      counts: run.counts || null, day_report: dr.body == null ? null : dr.body, day_report_meta: pickMeta(normMeta(run.day_report_meta), dr.meta), tokens_md: run.tokens_md, sessions: out, list_names };
   }
 
   // W4-6 "Waiting for you": the open Delegate cards, one entry each. board: rows the reader could read from the board (transport cards():
@@ -202,6 +202,21 @@
     return out.sort((a, b) => String(a.asked_at || "").localeCompare(String(b.asked_at || "")));
   }
 
+  // W4-8a, Annex P Q10: the one health sentence. counts: the run's counts (doctor, stalls); cards: open cards waiting for the person;
+  // fresh: { at, fail_at, fail, silent } from the transport (the device's last push, its error, a silent PC); live: stalls count only while
+  // the day runs (a closed day's stalls are history). hm: ms -> "HH:MM". { text, problems, needs }: "Harness ok · data from 12:41" or
+  // "2 problems, 1 needs you · data from 12:41 · last push failed 12:43".
+  function healthLine({ counts, cards = 0, fresh = null, live = false, hm = (ms) => new Date(ms).toISOString().slice(11, 16) } = {}) {
+    const c = counts || {}, f = fresh || {};
+    const doc = c.doctor && c.doctor.ok === false ? Math.max(1, (c.doctor.problems || []).filter((p) => p.level === "fail").length) : 0;
+    const problems = doc + (live && c.stalls ? c.stalls.n || 0 : 0) + (f.fail ? 1 : 0) + (f.silent ? 1 : 0);
+    const head = !problems && !cards ? "Harness ok" : [problems ? problems + " problem" + (problems === 1 ? "" : "s") : null, cards ? cards + " need" + (cards === 1 ? "s" : "") + " you" : null].filter(Boolean).join(", ");
+    const parts = [head];
+    if (f.at != null && Number.isFinite(f.at)) parts.push("data from " + hm(f.at));
+    if (f.fail) parts.push("last push failed" + (f.fail_at != null && Number.isFinite(f.fail_at) ? " " + hm(f.fail_at) : ""));
+    return { text: parts.join(" · "), problems, needs: cards, head };
+  }
+
   // A control the page cannot carry out now (the web copy, #45 decision 5): greyed, not disabled, so it keeps hover and keyboard focus; a click
   // does nothing; "Not available on the web page" and the reason show on hover and focus (CSS .gw), in the title and through aria-describedby.
   // node: the control, its click handler already set. verdict: { ok:false, why } or anything else (then the node is returned as it is).
@@ -232,5 +247,5 @@
     return wrap;
   }
 
-  return { KIND_KEYS, LOCAL_HINT, waitingCards, recommendOf, cardEntry, fileMeta, jsonMeta, normMeta, pickMeta, metaLine, reportWithMeta, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
+  return { KIND_KEYS, LOCAL_HINT, healthLine, waitingCards, recommendOf, cardEntry, fileMeta, jsonMeta, normMeta, pickMeta, metaLine, reportWithMeta, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
 });

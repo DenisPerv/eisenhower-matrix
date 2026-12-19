@@ -512,6 +512,14 @@
 
   // rpc and ready: the Configurations page (config.js) writes Autonomy, intake and budgets with this origin's sign-in through them
   // #207 opened(): the run this page shows, { device, label } (header, Runs mark, Configurations heading)
+  // HomeOS W4-8a: what the health sentence needs of the opened run's PC, on the database's clock
+  function fresh() {
+    var d = devices[device], h = myHeads()[0];
+    if (!d) return null;
+    var at = NaN; [d.last_push_at, h && h.updated_at].forEach(function (x) { var t = Date.parse(x); if (!isNaN(t) && (isNaN(at) || t > at)) at = t; });
+    var m = /^(\S+)\s/.exec(d.last_push_error || ''), now = dbNow();
+    return { at: isNaN(at) ? null : at, fail: d.last_push_error || null, fail_at: m ? Date.parse(m[1]) : null, silent: !d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running' };
+  }
   function opened() { return device ? { device: device, label: (devices[device] || {}).label || device } : null; }
-  W.HarnessTransport = { cards: cards, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
+  W.HarnessTransport = { cards: cards, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();
