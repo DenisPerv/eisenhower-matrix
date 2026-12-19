@@ -254,6 +254,8 @@ body.toasting main{padding-bottom:calc(var(--tab-h) + 200px + var(--sab))}
 .dv .dq-facts{margin:0 0 12px}.dv .dq-facts p{margin:4px 0 0}
 .dv-list{margin:2px 0 12px;padding-left:22px;font:400 14px/1.45 var(--font)}
 .dv-by{color:var(--ink2)}
+/* W4-3: a stale holder chip (web: .tb.lease.stale) */
+.badge.st.stale{color:var(--warn-ink)}
 .dv-warn{display:block;color:var(--warn-ink);font:500 12.5px/1.4 var(--ui)}
 .empty{padding:28px 18px;border-radius:var(--r-lg);border:1.5px dashed var(--hair2);text-align:left}
 .empty p{margin:0 0 14px;font:500 22px/1.25 var(--serif);color:var(--ink)}
@@ -1222,6 +1224,7 @@ function cardHTML(t, i, ro, row) {
   if (C.awaitingCheck(t)) meta += '<span class="badge st">waits for your check</span>';
   else if (C.awaitingDeploy(t)) meta += '<span class="badge st">waits for its deploy</span>';
   else if (t.status && t.status !== 'open') meta += `<span class="badge st">${esc(t.status)}</span>`;
+  { const lv = C.leaseView(t, Date.now()); if (lv) meta += '<span class="badge st' + (lv.stale ? ' stale' : '') + '" title="' + esc(lv.line) + '">' + esc(lv.chip) + '</span>'; }   /* web: cardHtml W4-3 */
   if (t.category !== 'task' && showSource()) meta += `<span class="badge">${esc((D.categories[t.category] || {}).name || t.category)}</span>`;
   if (CL.created && t.createdAt) meta += `<span class="badge">created ${dayLabel(t.createdAt)}</span>`;
   if (CL.creator && t.createdBy) meta += `<span class="badge">by ${esc(personName(t.createdBy))}</span>`;
@@ -1298,21 +1301,30 @@ function openLinkedTask() {
 }
 /* card checkbox, swipe right and the menu's Mark done (web: the board card's Done button): C.doneBlock decides; refused -> a toast with the
    reason and the card back in place. TDData.markDone checks the same rule again */
-function markDone(id) {
+/* web W4-3: a task an agent holds asks first (C.leaseWarn); No puts the card back */
+async function heldOk(t, verb, yes) {
+  const w = C.leaseWarn(t, Date.now(), verb); if (!w) return true;
+  const ok = await confirmDlg({ title: 'An agent holds this task', body: w, yes, no: 'Keep it' });
+  if (!ok) renderBoard();
+  return !!ok;
+}
+async function markDone(id) {
   const t = task(id); if (!t) return;
   const why = C.doneBlock(t, { editable: !roTask(t) });
   if (why) { toast(why); renderBoard(); return; }
+  if (!(await heldOk(t, 'complete it', 'Complete anyway'))) return;
   const li = document.querySelector(`.card[data-tid="${id}"]`);
   const fin = () => said(D.markDone(id), 'Done.');
   if (li && !reduce.matches) { const b = li.querySelector('.chk'); b.setAttribute('aria-checked', 'true'); li.classList.add('leaving'); setTimeout(fin, 220); } else fin();
 }
-function moveTo(id, q) {
+async function moveTo(id, q) {
   const t = task(id); if (!t) return;
   if (t.q === q) { toast(`Already in ${QN[q]}.`); return; }
+  if (!(await heldOk(t, 'move it', 'Move anyway'))) return;
   const r = D.moveTask(id, q); if (!r) { toast('You can\'t move this task.'); return; }
   said(r, r.msg + '.');
 }
-function moveList(id, l) { const r = D.moveToList(id, l); if (!r) { toast('You can\'t move this task.'); return; } said(r, r.msg + '.'); }
+async function moveList(id, l) { const t0 = task(id); if (t0 && !(await heldOk(t0, 'move it', 'Move anyway'))) return; const r = D.moveToList(id, l); if (!r) { toast('You can\'t move this task.'); return; } said(r, r.msg + '.'); }
 /* reorder in the shown order, among the task's own list (TDData.moveTask places a task among its list's cards); with Tasks Grouping
    on, a parent moves with its subtree among its siblings. steps > 1 for a long-press drag. Returns the number of places moved */
 function reorder(id, dir, steps = 1) {
@@ -1619,6 +1631,7 @@ function openTask(id, swap, draft) {
   $('#task-body').innerHTML = `
     ${lowConf(t) ? `<p class="note info">Added by an assistant with low confidence${t.aiConfidence !== null ? ` (${t.aiConfidence.toFixed(2)})` : ''}. Check the list and the text.</p>` : ''}
     ${closed ? `<div class="banner">${ic('lock')}<span>${t.status === 'done' ? 'Done' : 'Cancelled'}${t.doneAt ? ' ' + ymd(t.doneAt) : ''}. Restore it from Me, Archive, to change it.</span></div>` : ''}
+    ${(() => { const lv = C.leaseView(t, Date.now()); return lv ? '<p class="note info flease">' + esc(lv.line) + '</p>' : ''; })()}
     ${C.awaitingCheck(t) ? '<p class="note info">' + esc(C.checkWaitNote(t)) + '</p>' : C.awaitingDeploy(t) ? '<p class="note info">Accepted: waits for its deploy, then closes by itself.</p>' : ''}
     <div class="note" id="t-conflict" role="alert" hidden></div>
     ${sectionsHtml}${hiddenHtml}
@@ -2284,7 +2297,7 @@ document.addEventListener('click', async e => {
       if (st.decided) said(st.decided); else toast('Saved.');
       break;
     }
-    case 't-cancel': { const tid = TS.id; resetPicker('t'); TS = null; closeDlg('dlg-task'); said(D.cancelTask(tid), 'Cancelled.'); break; }
+    case 't-cancel': { const tid = TS.id; if (!(await heldOk(task(tid), 'cancel it', 'Cancel anyway'))) break; resetPicker('t'); TS = null; closeDlg('dlg-task'); said(D.cancelTask(tid), 'Cancelled.'); break; }
     case 't-delete': { const tid = TS.id; resetPicker('t'); TS = null; closeDlg('dlg-task'); said(D.removeTask(tid), 'Deleted.'); break; }
     case 'lk-add': openLink(b.dataset.k); break;
     case 'lk-pick': tsSet(LK.k, b.dataset.tid, true); afterLink(LK.k); break;

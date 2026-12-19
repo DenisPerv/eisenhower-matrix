@@ -298,3 +298,28 @@ test('W4-1b lastRunMode: the newest session entry when it ran as another mode th
   assert.match(web, /C\.lastRunMode\(t, C\.autonomyOf\(t, ctx\)\.mode\)/);
   assert.match(app, /C\.lastRunMode\(t, C\.autonomyOf\(t, autoCtx\(t\)\)\.mode\)/);
 });
+
+test('W4-3 leaseView, leaseWarn and the host on continueLink', () => {
+  const NOWMS = Date.parse('2026-12-19T10:00:00Z');
+  const lease = (o = {}) => ({ status: 'open', ai: { lease: Object.assign({ holder: 'do-tasks-3', until: '2026-12-19T10:30:00Z', host: 'MDENYSIUK-PERS', claimed_at: '2026-12-19T09:30:00Z', beat_at: '2026-12-19T09:52:00Z' }, o) } });
+  const v = C.leaseView(lease(), NOWMS);
+  assert.deepEqual([v.holder, v.host, v.ageMin, v.stale, v.chip], ['do-tasks-3', 'MDENYSIUK-PERS', 8, false, 'do-tasks-3 · MDENYSIUK-PERS']);
+  assert.equal(v.line, 'Held by do-tasks-3 on MDENYSIUK-PERS · beat 8 min ago');
+  assert.equal(C.leaseWarn(lease(), NOWMS, 'move it'), 'An agent on MDENYSIUK-PERS holds this task (do-tasks-3): move it anyway?');
+  // within the 5 minutes' grace still held; after it stale, and a stale lease asks nothing
+  assert.equal(C.leaseView(lease({ until: '2026-12-19T09:57:00Z' }), NOWMS).stale, false);
+  const st = C.leaseView(lease({ until: '2026-12-19T09:50:00Z' }), NOWMS);
+  assert.equal(st.stale, true); assert.match(st.chip, /^stale · /); assert.match(st.line, /^Stale: .* its lease ran out/);
+  assert.equal(C.leaseWarn(lease({ until: '2026-12-19T09:50:00Z' }), NOWMS), '');
+  assert.equal(C.leaseView(lease({ beat_at: undefined }), NOWMS).ageMin, 30, 'no beat yet: the claim time');
+  assert.equal(C.leaseView({ status: 'done', ai: lease().ai }, NOWMS), null, 'closed');
+  assert.equal(C.leaseView({ status: 'open', ai: {} }, NOWMS), null, 'released');
+  assert.equal(C.leaseWarn(null, NOWMS), '');
+  const sid = '5168303d-609e-4627-bad9-78d02d71674a';
+  const c = C.continueLink({ num: 3, ai: { sessions: [{ role: 'do', session_id: sid, host: 'LAPTOP-1' }] } }, 'tasks');
+  assert.equal(c.host, 'LAPTOP-1'); assert.equal(c.ranOn, 'ran on LAPTOP-1');
+  assert.equal(C.continueLink({ num: 3, ai: { sessions: [{ role: 'do', session_id: sid }] } }, 'tasks').ranOn, '');
+  const web = readFileSync(new URL('../TasksDashboard.html', import.meta.url), 'utf8'), app = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+  for (const v2 of ["'move it'", "'complete it'", "'cancel it'"]) { assert.ok(web.includes(v2), 'web ' + v2); assert.ok(app.includes(v2), 'app ' + v2); }
+  assert.match(web, /C\.leaseView\(t, Date\.now\(\)\)/); assert.match(app, /C\.leaseView\(t, Date\.now\(\)\)/);
+});

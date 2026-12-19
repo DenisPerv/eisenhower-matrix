@@ -1644,6 +1644,10 @@ dialog .dec-decl textarea{width:100%;min-height:56px;padding:8px 12px;border:1px
 .dec .cbrow{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s3);font:400 13px var(--font);color:var(--ink)}
 dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--accent)}
 .dec .dec-wd{margin-top:var(--s3);font:400 14px/1.5 var(--font)}
+/* W4-3: the holder chip and line */
+.tb.lease.stale{color:var(--warn-ink)}
+.note.flease.stale{border-left-color:var(--warn-ink)}
+.fcont .fcont-host{font-weight:400;opacity:.8}
 /* W4-1: the card contract's block, in the section's own styles */
 .dec-dv h4{margin:var(--s3) 0 0;font:600 13px var(--ui);color:var(--ink2)}
 .dec-dv ol,.dec-dv ul.dv-need,.dec-dv ul.dv-opts{margin:4px 0 0;padding-left:22px;font:400 13px/1.45 var(--font)}
@@ -2308,13 +2312,38 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   // read only (card contract 7): closed, or in an archived list
   const readOnlyTask = (t, listArchived) => !!t && (CLOSED.includes(t.status) || !!listArchived);
   const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, CONTINUE_REF = /^[a-z0-9_-]{1,64}#[0-9]{1,7}$/;
+  // W4-3 (HomeOS W1-10, claim.js leaseState): who holds a task. ai.lease { holder, until, host, beat_at, claimed_at } as the harness writes it;
+  // a released lease is deleted. Stale once "until" plus the 5 minutes' grace another device's lease gets is past (the session is gone without
+  // a release). null: no lease, or a closed task. nowMs is a parameter (no clock in the core)
+  const LEASE_GRACE_MS = 5 * 60000;
+  function leaseView(t, nowMs) {
+    const l = t && isPlain(t.ai) && isPlain(t.ai.lease) ? t.ai.lease : null;
+    if (!l || typeof l.holder !== 'string' || !l.holder.trim() || CLOSED.includes(t.status)) return null;
+    const until = Date.parse(l.until || '');
+    if (isNaN(until)) return null;
+    const beat = Date.parse(l.beat_at || l.claimed_at || '');
+    const ageMin = isNaN(beat) ? null : Math.max(0, Math.floor((nowMs - beat) / 60000));
+    const holder = l.holder.trim().slice(0, 120), host = typeof l.host === 'string' ? l.host.trim().slice(0, 80) : '';
+    const stale = nowMs > until + LEASE_GRACE_MS;
+    const age = ageMin === null ? '' : ageMin < 1 ? 'beat just now' : ageMin < 120 ? 'beat ' + ageMin + ' min ago' : 'beat ' + Math.floor(ageMin / 60) + ' h ago';
+    return { holder, host, until: l.until, ageMin, stale, person: l.held_by_person === true,
+      chip: (stale ? 'stale · ' : '') + holder + (host ? ' · ' + host : ''),
+      line: (stale ? 'Stale: ' : 'Held by ') + holder + (host ? ' on ' + host : '') + (age ? ' · ' + age : '') + (stale ? ' · its lease ran out; the next scan frees it' : '') };
+  }
+  // the question before a person's move, completion or cancel of a held task ('' when nobody holds it, or the lease is stale)
+  function leaseWarn(t, nowMs, verb) {
+    const v = leaseView(t, nowMs);
+    return !v || v.stale ? '' : 'An agent' + (v.host ? ' on ' + v.host : '') + ' holds this task (' + v.holder + '): ' + (verb || 'move it') + ' anyway?';
+  }
   // Continue in Claude (card contract 8-10): the latest do session, else the latest plan; null when there is none or its id or ref is not clean
   function continueLink(t, slug) {
     const all = t && isPlain(t.ai) && Array.isArray(t.ai.sessions) ? t.ai.sessions.filter(isPlain) : [];
     const pick = role => { const r = all.filter(s => s.role === role); return r.length ? r[r.length - 1] : null; };
     const s = pick('do') || pick('plan'), ref = String(slug || '') + '#' + (t ? t.num : '');
     if (!s || !SESSION_ID.test(String(s.session_id || '')) || !CONTINUE_REF.test(ref)) return null;
-    return { sid: s.session_id, href: 'homeos-claude://continue?sid=' + s.session_id + '&ref=' + encodeURIComponent(ref), command: 'claude --resume ' + s.session_id + ' --fork-session' };
+    // W4-3: the device the session ran on; its transcript is only there (the handler refuses on another PC)
+    const host = typeof s.host === 'string' ? s.host.trim().slice(0, 80) : '';
+    return { sid: s.session_id, href: 'homeos-claude://continue?sid=' + s.session_id + '&ref=' + encodeURIComponent(ref), command: 'claude --resume ' + s.session_id + ' --fork-session', host, ranOn: host ? 'ran on ' + host : '' };
   }
   // Continue in Claude never clicks silently (homeos-tasks#208): the on-page message for a click that opened nothing
   // ('no-handler': the window kept focus, so no protocol handler launched) or a task with no session ('no-session').
@@ -3834,7 +3863,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
@@ -4767,7 +4796,8 @@ function cardHtml(t, q, g) {
   const lx = RLX, wt = L.waiting && lx ? C.waitingFor(t, lx.ix, lx.by) : [], pg = L.progress && lx ? C.subtaskProgress(t, lx.ix, lx.by) : null;
   const linkBadges = (wt.length ? '<span class="tb wt" title="Waiting for ' + esc(wt.map(x => ref(x) + ' ' + plain(x.title)).join(', ')) + '"><span class="wl">Waiting for&nbsp;</span><span class="ws" aria-hidden="true">Wait&nbsp;</span>' + wt.length + '</span>' : '') +
     (pg ? '<span class="tb pg" title="' + pg.done + ' of ' + pg.total + ' subtasks done">' + pg.done + '/' + pg.total + '<i style="--p:' + Math.round(100 * pg.done / pg.total) + '%"></i></span>' : '');
-  const badges = '<span class="tbs">' + linkBadges + (lowConf(t) ? '<span class="tb ai" title="Added by an assistant with low confidence' + (t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : '') + '; check it">check</span>' : '') +
+  const lv = C.leaseView(t, Date.now());   // W4-3: the holder chip
+  const badges = '<span class="tbs">' + linkBadges + (lv ? '<span class="tb lease' + (lv.stale ? ' stale' : '') + '" title="' + esc(lv.line) + '">' + esc(lv.chip) + '</span>' : '') + (lowConf(t) ? '<span class="tb ai" title="Added by an assistant with low confidence' + (t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : '') + '; check it">check</span>' : '') +
     (C.awaitingCheck(t) ? '<span class="tb check">waits for your check</span>' : C.awaitingDeploy(t) ? '<span class="tb check">waits for its deploy</span>' : t.status !== 'open' && !C.CLOSED.includes(t.status) ? '<span class="tb">' + esc(t.status.replace('_', ' ')) + '</span>' : '') +
     (t.category !== 'task' && C.showSource(L, st.list !== 'all') ? '<span class="tb">' + esc(CATS[t.category] ? CATS[t.category].name : t.category) + '</span>' : '') + '</span>';
   const num = L.number ? '<button class="ref" data-copy="' + t.id + '" aria-label="Copy number ' + ref(t) + '">' + ref(t) + '</button>' : '<span></span>';
@@ -5207,8 +5237,10 @@ function placeIn(t, q, targetId, before) {
   return C.sortBetween(prev ? prev.sortKey : null, next ? next.sortKey : null);
 }
 const topKey = (list, q) => { const keys = all().filter(x => !x.doneAt && x.list === list && x.q === q && x.sortKey !== null).map(x => x.sortKey); return keys.length ? C.sortBetween(null, Math.min(...keys)) : 0; };
-function moveTask(id, q, targetId, before) {
+function moveTask(id, q, targetId, before, force) {
   const t = find(id); if (!t || !canDo('edit', t)) return;
+  const held = !force && q !== t.q && C.leaseWarn(t, Date.now(), 'move it');   // W4-3: a held task asks first (a reorder in place does not)
+  if (held) return confirmAsk(held, 'Move anyway', () => moveTask(id, q, targetId, before, true));
   const from = t.q;
   if (cardLayout.group && RLX) return moveGrouped(t, q, targetId, before, from);
   const key = placeIn(t, q, targetId, before);
@@ -5598,6 +5630,9 @@ function openTask(id, quad, opts) {
   const isCheck = !!dec && C.decisionKind(t) === 'check';
   const dv = t && !o.preview ? C.delegateView(t) : null;   // W4-1: the card contract's block (ai.delegate), null on an older card
   const decHtml = dec || dqOn || dv ? '<section class="dec fdec" id="fdx" aria-labelledby="fdx-h"></section>' : '';
+  // W4-3: who holds the task, on which device, the heartbeat's age; stale when the lease ran out
+  const lvw = t && !o.preview ? C.leaseView(t, Date.now()) : null;
+  const leaseHtml = lvw ? '<p class="note flease' + (lvw.stale ? ' stale' : '') + '" role="note">' + esc(lvw.line) + '</p>' : '';
   // W4-2 (db/052): Approve plan for a household person who may edit the task, a fallback when no master runs (C.planReadyOf)
   const planV = t && !o.preview ? C.planReadyOf(t) : null;
   const planHtml = planV && editable && me && me.is_household ? '<section class="dec fdec" id="fpa" aria-labelledby="fpa-h"><div class="dec-h"><h3 id="fpa-h">Plan v' + planV + ' ready</h3><span class="dbadge wait">Waiting for approval</span></div>' +
@@ -5650,7 +5685,7 @@ function openTask(id, quad, opts) {
       // Find a tag (round 3): its own block; it filters every tag list block wherever they stand
       case 'tagsearch': return tlAny ? '<div class="tagsrch"><input id="tg-q" class="tg-q" type="text" role="searchbox" placeholder="Find a tag" aria-label="Find a tag" autocomplete="off" spellcheck="false" maxlength="40"></div>' : '';
       case 'autonomy': return autoHtml;
-      case 'decision': return decHtml + planHtml;
+      case 'decision': return leaseHtml + decHtml + planHtml;
       case 'format': return '<div class="fbar has-q">' + fmtHtml + quadHtml + whoHtml + '</div>';
       case 'description': return '<div class="flabel-row"><div class="flabel" id="fn-l">Description</div></div>' + readHtml +
         '<textarea class="rt fraw" id="fn" rows="3" aria-labelledby="fn-l"' + (readFirst ? ' hidden' : '') + (editable ? '' : ' readonly') + '>' + esc(notesBase) + '</textarea>';
@@ -6043,7 +6078,7 @@ function openTask(id, quad, opts) {
     else if (dirty()) { e.preventDefault(); ask('close'); }
   }, sig);
   const fc = dlg.querySelector('#fcancel');
-  if (fc) fc.onclick = () => { deck.dlg.close(); const r = edit(t, x => { x.status = 'cancelled'; }); toast('Cancelled: ' + plain(t.title), undoEdit(t, r)); };
+  if (fc) fc.onclick = () => { const go = () => { deck.dlg.close(); const r = edit(t, x => { x.status = 'cancelled'; }); toast('Cancelled: ' + plain(t.title), undoEdit(t, r)); }; const held = C.leaseWarn(t, Date.now(), 'cancel it'); if (held) confirmAsk(held, 'Cancel anyway', go); else go(); };
   const fdel = dlg.querySelector('#fdel');
   if (fdel) fdel.onclick = () => { deck.dlg.close(); removeTask(t); };
   const fs = dlg.querySelector('#fs');
@@ -6051,7 +6086,9 @@ function openTask(id, quad, opts) {
   let decide = null; // the decision button clicked (1 or 0): Save sends the answer with the other changes, then the next task
   let doneTick = false; // the done checkbox was ticked: Save sends status done with the other changes, then the next task
   const fdone = dlg.querySelector('#fdone');
-  if (fdone && !fdone.disabled) fdone.onchange = () => { if (!fdone.checked || !fs) return; doneTick = true; after = nav.next ? 'next' : null; fs.click(); if (saveBad) { doneTick = false; after = null; fdone.checked = false; } };
+  const doneNow = () => { doneTick = true; after = nav.next ? 'next' : null; fs.click(); if (saveBad) { doneTick = false; after = null; fdone.checked = false; } };
+  // W4-3: a task an agent holds asks first
+  if (fdone && !fdone.disabled) fdone.onchange = () => { if (!fdone.checked || !fs) return; const held = C.leaseWarn(t, Date.now(), 'complete it'); if (!held) return doneNow(); fdone.checked = false; confirmAsk(held, 'Complete anyway', () => { fdone.checked = true; doneNow(); }); };
   dlg.querySelectorAll('[data-dec]').forEach(b => { b.onclick = () => { if (!fs || b.disabled) return; decide = Number(b.dataset.dec); after = nav.next ? 'next' : null; fs.click(); if (saveBad) { decide = null; after = null; } }; }); // an answer moves on to the next task; with none the window stays on this one
   // ---- T14: the Autonomy row ----
   const autoEl = dlg.querySelector('#fau');
@@ -6375,7 +6412,7 @@ const CONTINUE_TIP = 'Opens a copy of this task\'s session in the Claude app. Ne
 const CONTINUE_WAIT_MS = 1500;
 function continueHtml(t, slug) {
   const c = C.continueLink(t, slug); if (!c) return '';
-  return '<a class="fref fcont" href="' + esc(c.href) + '" data-cmd="' + esc(c.command) + '" title="' + esc(CONTINUE_TIP) + '">Continue in Claude</a>';
+  return '<a class="fref fcont" href="' + esc(c.href) + '" data-cmd="' + esc(c.command) + '" title="' + esc(CONTINUE_TIP + (c.host ? ' This session ran on ' + c.host + ': its transcript is only there.' : '')) + '">Continue in Claude' + (c.ranOn ? ' <span class="fcont-host">· ' + esc(c.ranOn) + '</span>' : '') + '</a>';
 }
 // homeos-tasks#208: a launched handler takes the focus (blur or hidden page); after CONTINUE_WAIT_MS without that, say why on the page
 function continueToast(f) {
@@ -8231,7 +8268,7 @@ function bind() {
   });
   app.querySelectorAll('[data-copy]').forEach(b => b.onclick = e => { e.stopPropagation(); const t = find(b.dataset.copy); const r = refText(t); try { navigator.clipboard.writeText(r); } catch (err) {} toast('Copied ' + r); });
   app.querySelectorAll('[data-expand]').forEach(b => b.onclick = () => { const q = b.dataset.expand; st.expanded = st.expanded === q ? null : q; render(); document.querySelector('[data-expand="' + q + '"]')?.focus(); });
-  app.querySelectorAll('[data-done]').forEach(b => b.onclick = e => { e.stopPropagation(); const t = find(b.dataset.done); const r = edit(t, x => { x.status = 'done'; }); toast('Completed: ' + plain(t.title), undoEdit(t, r)); render(); });
+  app.querySelectorAll('[data-done]').forEach(b => b.onclick = e => { e.stopPropagation(); const t = find(b.dataset.done); const go = () => { const r = edit(t, x => { x.status = 'done'; }); toast('Completed: ' + plain(t.title), undoEdit(t, r)); render(); }; const held = C.leaseWarn(t, Date.now(), 'complete it'); if (held) confirmAsk(held, 'Complete anyway', go); else go(); });
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = () => openTask(null, b.dataset.add));
   // round 4, item 6 (replaces U10): Visuals open again whenever the view changes; folding them lasts until then
   app.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { if (b.dataset.view !== st.view) st.kpiOpen = true; st.view = b.dataset.view; st.expanded = null; render(); document.querySelector('[role=tab][data-view="' + st.view + '"]')?.focus(); });

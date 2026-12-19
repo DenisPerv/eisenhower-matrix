@@ -49,7 +49,7 @@ export function sessionLive(sid, project, { nowMs = Date.now(), isAlive = alive 
 }
 
 // The task's lease from items.ai, or null when there is no env file or the board cannot be read: a copy writes nothing to the original or the board.
-export async function leaseOf(ref, envFile, handle = 'homeos-agent', { nowMs = Date.now() } = {}) {
+export async function leaseOf(ref, envFile, handle = 'homeos-agent', { nowMs = Date.now(), sid = null } = {}) {
   if (!envFile) return null;
   let c;
   try {
@@ -59,17 +59,23 @@ export async function leaseOf(ref, envFile, handle = 'homeos-agent', { nowMs = D
     const l = await c.rest('GET', `lists?select=id&slug=eq.${encodeURIComponent(slug)}`);
     if (!l.ok || l.json.length !== 1) return null;
     const i = await c.rest('GET', `items?select=ai&list_id=eq.${l.json[0].id}&num=eq.${Number(num)}`);
-    const lease = i.ok && i.json[0] && i.json[0].ai && i.json[0].ai.lease;
-    if (!lease || !lease.holder || !lease.until) return null;
-    return { held: Date.parse(lease.until) > nowMs, holder: lease.holder, until: lease.until };
+    const ai = i.ok && i.json[0] && i.json[0].ai;
+    // W4-3: the device the session ran on (ai.sessions[].host); its transcript is only there
+    const ses = ai && Array.isArray(ai.sessions) ? ai.sessions.filter(x => x && x.session_id === sid) : [];
+    const sessionHost = ses.length && typeof ses[ses.length - 1].host === 'string' ? ses[ses.length - 1].host : null;
+    const lease = ai && ai.lease;
+    if (!lease || !lease.holder || !lease.until) return sessionHost ? { held: false, sessionHost } : null;
+    return { held: Date.parse(lease.until) > nowMs, holder: lease.holder, until: lease.until, host: lease.host || null, sessionHost };
   } catch (e) { return null; } finally { if (c) await c.close(); }
 }
 
 // Pure: the refusal for these facts, or null.
-export function refusal({ sid, ref, live, lease, lastClickMs, nowMs, transcriptExists }) {
+// W4-3: a session that ran on another device (lease.sessionHost, compared without case with this PC's name) is refused with where it ran.
+export function refusal({ sid, ref, live, lease, lastClickMs, nowMs, transcriptExists, host = os.hostname() }) {
   if (!UUID_RE.test(String(sid)) || !REF_RE.test(String(ref))) return { exit: EXIT.bad, text: 'Refused: not a session id and a task reference.' };
   if (live) return { exit: EXIT.live, text: `Session ${sid} is still running. Wait until it ends, then click again.` };
-  if (lease && lease.held) return { exit: EXIT.live, text: `Task ${ref} is held by ${lease.holder} until ${lease.until}. Wait until that session ends, then click again.` };
+  if (lease && lease.held) return { exit: EXIT.live, text: `Task ${ref} is held by ${lease.holder}${lease.host ? ` on ${lease.host}` : ''} until ${lease.until}. Wait until that session ends, then click again.` };
+  if (lease && lease.sessionHost && host && String(lease.sessionHost).toLowerCase() !== String(host).toLowerCase()) return { exit: EXIT.missing, text: `Session ${sid} ran on ${lease.sessionHost}, not on this PC (${host}): its transcript is there. Continue it on ${lease.sessionHost}.` };
   if (lastClickMs && nowMs - lastClickMs < TWICE_MS) return { exit: EXIT.twice, text: `This session was opened a moment ago. Look for the new session in the Claude app; a second copy is possible after ${TWICE_MS / 1000} seconds.` };
   if (!transcriptExists) return { exit: EXIT.missing, text: `The transcript of session ${sid} is not on this machine. Start fresh from task ${ref}.` };
   return null;
@@ -95,7 +101,7 @@ export async function handle({ sid, ref, project, env, as, check = false }, deps
   const valid = UUID_RE.test(String(sid)) && REF_RE.test(String(ref));
   if (valid && !project) { log('Refused: no project folder. Install the handler again with -ProjectDir.'); return EXIT.bad; }
   const facts = valid
-    ? { live: live(sid, project), lease: await lease(ref, env, as), lastClickMs: read(stampPath(sid)), nowMs, transcriptExists: exists(transcriptOf(sid, project)) }
+    ? { live: live(sid, project), lease: await lease(ref, env, as, { nowMs, sid }), lastClickMs: read(stampPath(sid)), nowMs, transcriptExists: exists(transcriptOf(sid, project)) }
     : {};
   const no = refusal({ sid, ref, ...facts });
   if (no) { log(no.text); return no.exit; }

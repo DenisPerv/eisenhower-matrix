@@ -639,13 +639,38 @@
   // read only (card contract 7): closed, or in an archived list
   const readOnlyTask = (t, listArchived) => !!t && (CLOSED.includes(t.status) || !!listArchived);
   const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, CONTINUE_REF = /^[a-z0-9_-]{1,64}#[0-9]{1,7}$/;
+  // W4-3 (HomeOS W1-10, claim.js leaseState): who holds a task. ai.lease { holder, until, host, beat_at, claimed_at } as the harness writes it;
+  // a released lease is deleted. Stale once "until" plus the 5 minutes' grace another device's lease gets is past (the session is gone without
+  // a release). null: no lease, or a closed task. nowMs is a parameter (no clock in the core)
+  const LEASE_GRACE_MS = 5 * 60000;
+  function leaseView(t, nowMs) {
+    const l = t && isPlain(t.ai) && isPlain(t.ai.lease) ? t.ai.lease : null;
+    if (!l || typeof l.holder !== 'string' || !l.holder.trim() || CLOSED.includes(t.status)) return null;
+    const until = Date.parse(l.until || '');
+    if (isNaN(until)) return null;
+    const beat = Date.parse(l.beat_at || l.claimed_at || '');
+    const ageMin = isNaN(beat) ? null : Math.max(0, Math.floor((nowMs - beat) / 60000));
+    const holder = l.holder.trim().slice(0, 120), host = typeof l.host === 'string' ? l.host.trim().slice(0, 80) : '';
+    const stale = nowMs > until + LEASE_GRACE_MS;
+    const age = ageMin === null ? '' : ageMin < 1 ? 'beat just now' : ageMin < 120 ? 'beat ' + ageMin + ' min ago' : 'beat ' + Math.floor(ageMin / 60) + ' h ago';
+    return { holder, host, until: l.until, ageMin, stale, person: l.held_by_person === true,
+      chip: (stale ? 'stale · ' : '') + holder + (host ? ' · ' + host : ''),
+      line: (stale ? 'Stale: ' : 'Held by ') + holder + (host ? ' on ' + host : '') + (age ? ' · ' + age : '') + (stale ? ' · its lease ran out; the next scan frees it' : '') };
+  }
+  // the question before a person's move, completion or cancel of a held task ('' when nobody holds it, or the lease is stale)
+  function leaseWarn(t, nowMs, verb) {
+    const v = leaseView(t, nowMs);
+    return !v || v.stale ? '' : 'An agent' + (v.host ? ' on ' + v.host : '') + ' holds this task (' + v.holder + '): ' + (verb || 'move it') + ' anyway?';
+  }
   // Continue in Claude (card contract 8-10): the latest do session, else the latest plan; null when there is none or its id or ref is not clean
   function continueLink(t, slug) {
     const all = t && isPlain(t.ai) && Array.isArray(t.ai.sessions) ? t.ai.sessions.filter(isPlain) : [];
     const pick = role => { const r = all.filter(s => s.role === role); return r.length ? r[r.length - 1] : null; };
     const s = pick('do') || pick('plan'), ref = String(slug || '') + '#' + (t ? t.num : '');
     if (!s || !SESSION_ID.test(String(s.session_id || '')) || !CONTINUE_REF.test(ref)) return null;
-    return { sid: s.session_id, href: 'homeos-claude://continue?sid=' + s.session_id + '&ref=' + encodeURIComponent(ref), command: 'claude --resume ' + s.session_id + ' --fork-session' };
+    // W4-3: the device the session ran on; its transcript is only there (the handler refuses on another PC)
+    const host = typeof s.host === 'string' ? s.host.trim().slice(0, 80) : '';
+    return { sid: s.session_id, href: 'homeos-claude://continue?sid=' + s.session_id + '&ref=' + encodeURIComponent(ref), command: 'claude --resume ' + s.session_id + ' --fork-session', host, ranOn: host ? 'ran on ' + host : '' };
   }
   // Continue in Claude never clicks silently (homeos-tasks#208): the on-page message for a click that opened nothing
   // ('no-handler': the window kept focus, so no protocol handler launched) or a task with no session ('no-session').
@@ -2165,7 +2190,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
