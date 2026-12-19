@@ -318,6 +318,20 @@
     const off = !household && !['inherit', 'guided'].includes(m);
     return { mode: m, off, why: off ? AUTONOMY_HOUSEHOLD : '' };
   });
+  // W4-1b (HomeOS C13): the newest entry of ai.sessions (by at) when it recorded the mode it really ran as (effective, why, host; claim.js
+  // sessionsAfter) and that differs from the mode the task is set to run as (autonomyOf); null otherwise, also for an entry without effective
+  function lastRunMode(t, setMode) {
+    const ss = t && isPlain(t.ai) && Array.isArray(t.ai.sessions) ? t.ai.sessions.filter(isPlain) : [];
+    if (!ss.length) return null;
+    const ms = x => { const v = Date.parse(x.at || ''); return isNaN(v) ? -1 : v; };
+    const last = ss.reduce((a, b) => ms(b) >= ms(a) ? b : a);
+    const eff = typeof last.effective === 'string' ? last.effective.trim() : '';
+    if (!eff || eff === setMode) return null;
+    const why = (Array.isArray(last.why) ? last.why.filter(x => typeof x === 'string').join('; ') : typeof last.why === 'string' ? last.why : '').trim().slice(0, 300);
+    return { mode: eff, name: AUTONOMY_NAME[eff] || eff, why, host: typeof last.host === 'string' ? last.host.slice(0, 80) : '', at: typeof last.at === 'string' ? last.at : '', session: typeof last.name === 'string' ? last.name.slice(0, 120) : '' };
+  }
+  // the line under the Autonomy row: "last run: Mixed · <why> · <host> · <when>" (when: the page's own date and time of at)
+  const lastRunText = (r, when) => !r ? '' : 'last run: ' + [r.name, r.why, r.host, when].filter(Boolean).join(' · ');
   // the neutral hint under a task's choice (2026-11-11, no ceiling): the mode the task runs as and its list's, only when they differ; '' else
   function autonomyHint(choice, inherited, listMode) {
     const lm = AUTONOMY_NAME[listMode] && listMode !== 'inherit' ? listMode : 'guided';
@@ -2151,7 +2165,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,

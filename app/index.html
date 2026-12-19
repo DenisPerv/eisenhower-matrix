@@ -2064,7 +2064,7 @@ function autoRowHtml(t) {
   const r = role(t.list);
   if (!me() || me().kind !== 'human' || (r !== 'owner' && r !== 'editor') || isClosed(t)) return '';
   const cur = C.itemModeOf(t);
-  return `<div class="field fauto" role="group" aria-labelledby="t-au-l"><label class="flabel" id="t-au-l" for="t-au">Autonomy</label><select class="inp" id="t-au" aria-describedby="t-au-w">${C.autonomyChoices(!!me().is_household, true, cur).map(c => `<option value="${c.mode}"${c.mode === cur ? ' selected' : ''}${c.off ? ' disabled' : ''}>${C.AUTONOMY_NAME[c.mode]}${c.off && !c.legacy ? ' (household only)' : ''}</option>`).join('')}</select><button type="button" class="linkbtn" data-act="t-au-reset" hidden>Reset to inherit</button><p class="note info" id="t-au-w" hidden></p></div>`;
+  return `<div class="field fauto" role="group" aria-labelledby="t-au-l"><label class="flabel" id="t-au-l" for="t-au">Autonomy</label><select class="inp" id="t-au" aria-describedby="t-au-w">${C.autonomyChoices(!!me().is_household, true, cur).map(c => `<option value="${c.mode}"${c.mode === cur ? ' selected' : ''}${c.off ? ' disabled' : ''}>${C.AUTONOMY_NAME[c.mode]}${c.off && !c.legacy ? ' (household only)' : ''}</option>`).join('')}</select><button type="button" class="linkbtn" data-act="t-au-reset" hidden>Reset to inherit</button><p class="note info" id="t-au-w" hidden></p><p class="hint" id="t-au-last" hidden></p></div>`;
 }
 function autoCtx(t) { const by = {}; D.tasks.forEach(x => { by[x.id] = x; }); return { byId: by, parentOf: C.linkIndex(new Map(D.links), by).parentOf, list: L(t.list) }; }
 function drawAutoRow() {
@@ -2078,6 +2078,9 @@ function drawAutoRow() {
     : C.AUTONOMY_NAME[v] + (t.autonomySetAt ? ` · set here by ${personName(t.autonomySetBy)} · ${ymd(t.autonomySetAt)}` : ' · set here')) + (D.pendingAutonomy().some(x => x.id === t.id) ? ' · waits to be sent' : '');
   document.querySelector('[data-act="t-au-reset"]').hidden = v === 'inherit';
   const w = C.autonomyHint(v, inh, C.listModeOf(L(t.list))); $('#t-au-w').textContent = w; $('#t-au-w').hidden = !w;
+  /* web: drawAuto W4-1b: the last run's mode when it differs from the set one */
+  const lr = C.lastRunMode(t, C.autonomyOf(t, autoCtx(t)).mode), lms = lr ? Date.parse(lr.at) : NaN, lw = $('#t-au-last');
+  if (lw) { lw.textContent = C.lastRunText(lr, isNaN(lms) ? '' : ymd(new Date(lms)) + ' ' + hm(new Date(lms))); lw.hidden = !lr; }
 }
 async function changeAutonomy(mode) {
   const t = task(TS && TS.id); if (!t) return;

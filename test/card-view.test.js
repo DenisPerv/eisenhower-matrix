@@ -278,3 +278,23 @@ test('the web window and the phone sheet draw the W4-1 block from C.delegateView
     assert.match(src, /dv-warn/, name);
   }
 });
+
+test('W4-1b lastRunMode: the newest session entry when it ran as another mode than set; lastRunText', () => {
+  const ss = [
+    { name: 'do-a-1', at: '2026-12-19T08:00:00Z', effective: 'ai_brain', host: 'LAPTOP' },
+    { name: 'do-a-2', at: '2026-12-19T10:00:00Z', effective: 'guided', why: 'AI Brain was not set by a household person: Guided', host: 'MDENYSIUK-PERS' },
+    { name: 'plan-a', at: '2026-12-19T09:00:00Z', effective: 'ai_brain' }
+  ];
+  const r = C.lastRunMode({ ai: { sessions: ss } }, 'ai_brain');
+  assert.deepEqual([r.mode, r.name, r.host, r.session], ['guided', 'Mixed', 'MDENYSIUK-PERS', 'do-a-2']);
+  assert.equal(C.lastRunText(r, '2026-12-19 10:00'), 'last run: Mixed · AI Brain was not set by a household person: Guided · MDENYSIUK-PERS · 2026-12-19 10:00');
+  assert.equal(C.lastRunMode({ ai: { sessions: ss } }, 'guided'), null, 'the same as set: nothing');
+  assert.equal(C.lastRunMode({ ai: { sessions: [{ name: 'old', at: '2026-12-20T00:00:00Z' }].concat(ss) } }, 'ai_brain'), null, 'the newest has no effective: nothing');
+  assert.equal(C.lastRunMode({ ai: { sessions: [{ at: 'x', effective: 'guided', why: ['a', 'b', 3] }] } }, 'ai_brain').why, 'a; b');
+  assert.equal(C.lastRunMode({ ai: {} }, 'ai_brain'), null);
+  assert.equal(C.lastRunMode(null, 'ai_brain'), null);
+  assert.equal(C.lastRunText(null, 'x'), '');
+  const web = readFileSync(new URL('../TasksDashboard.html', import.meta.url), 'utf8'), app = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+  assert.match(web, /C\.lastRunMode\(t, C\.autonomyOf\(t, ctx\)\.mode\)/);
+  assert.match(app, /C\.lastRunMode\(t, C\.autonomyOf\(t, autoCtx\(t\)\)\.mode\)/);
+});
