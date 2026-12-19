@@ -415,3 +415,11 @@ test('statistics: a span with no data from any device is a no-data span; one sil
   const at = DD.valuesAt([{ segments: [[{ t: 0, v: 18 }, { t: H, v: 19 }]] }, { segments: [[{ t: H, v: 21 }]] }], H + 60000, H);
   assert.deepEqual(at.map((x) => x.v), [21, 19]);
 });
+
+// HomeOS wave 5 #4: the choices go to preferences app devices by key
+test('devices prefsPatch: only the changed top-level keys; removed keys named; nothing known yet = everything', () => {
+  assert.deepEqual(DD.prefsPatch({ tab: 'stats', by: 'room' }, { tab: 'devices', by: 'room' }), { patch: { tab: 'devices' }, remove: [], empty: false });
+  assert.deepEqual(DD.prefsPatch({ tab: 'stats', range: 'day' }, { tab: 'stats' }).remove, ['range']);
+  assert.equal(DD.prefsPatch({ builder: { a: 1 } }, { builder: { a: 1 } }).empty, true);
+  assert.deepEqual(DD.prefsPatch(null, { tab: 'stats' }).patch, { tab: 'stats' });
+});

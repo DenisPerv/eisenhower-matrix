@@ -236,3 +236,13 @@ test('W3-2 freshness: "data from" when old or a push failed, with the failed pus
   assert.match(R.freshness({ last_push_error: 'odd text' }, null, now), /^last push failed: odd text\.$/);
   assert.equal(R.freshness(null, null, now), null);
 });
+
+// HomeOS wave 5 #4: the page's own settings (view, zoom, panels, Configurations tab) live in preferences app harness-ui
+test('harness page settings: the row wins, keys only this browser has go up, nothing else is touched', () => {
+  assert.equal(R.UI_APP, 'harness-ui');
+  assert.deepEqual(R.mirrorPlan({ 'eis-zoom': '2', 'eis-cfg-tab': 'limits' }, null), { setLocal: {}, push: { 'eis-zoom': '2', 'eis-cfg-tab': 'limits' } });
+  assert.deepEqual(R.mirrorPlan({ 'eis-zoom': '2', 'eisenhower-harness-view': 'modern' }, { 'eis-zoom': '3', other: 'x' }),
+    { setLocal: { 'eis-zoom': '3' }, push: { 'eisenhower-harness-view': 'modern' } });
+  assert.deepEqual(R.mirrorPlan({ 'eis-zoom': '3' }, { 'eis-zoom': '3' }), { setLocal: {}, push: {} });
+  assert.deepEqual(R.mirrorPlan({ 'not-a-ui-key': 'x' }, null), { setLocal: {}, push: {} });
+});

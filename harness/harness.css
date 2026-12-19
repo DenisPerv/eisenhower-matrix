@@ -1168,3 +1168,11 @@ html.snap #stage,html.snap #stage *{transition:none!important;animation:none!imp
 .cfg-lf>.cfg-acts{padding:4px 14px 12px;align-items:center}
 @media (max-width:759px){.cfg-lf-g{grid-template-columns:1fr}.cfg-lf-f input[type=text],.cfg-lf-f textarea{min-height:44px}}
 .fmeta{margin:0 0 .6em;overflow-wrap:anywhere}
+/* W5 H1: day report results collapsed, one Result line under the task name */
+.dres summary{display:list-item}.dres summary b{display:inline}
+.dres .dres1{display:block;margin:2px 0 0 18px;color:var(--muted);font-size:13.5px;line-height:1.4;overflow-wrap:anywhere}
+.dres[open] .dres1{display:none}
+/* W5 H1: day report results collapsed, one Result line under the task name */
+.dres summary b{display:inline}
+.dres .dres1{display:block;margin:2px 0 0 18px;color:var(--muted);font-size:13.5px;line-height:1.4;overflow-wrap:anywhere}
+.dres[open] .dres1{display:none}

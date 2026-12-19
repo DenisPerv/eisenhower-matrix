@@ -442,6 +442,14 @@
 
   // ---------- remembered choices, per signed-in person (localStorage td.devices.prefs.<email>) ----------
   function prefsKey(email) { return 'td.devices.prefs.' + String(email || 'example').toLowerCase(); }
+  /* HomeOS wave 5 #4: the choices also live in the person's TasksDashboardDB preferences row app 'devices' (db/054 merge_preferences,
+     by key); localStorage is the offline cache. The top-level keys that differ from what was last sent or read: { patch, remove } */
+  function prefsPatch(base, next) {
+    var b = base && typeof base === 'object' ? base : null, n = next && typeof next === 'object' ? next : {}, patch = {}, remove = [];
+    Object.keys(n).forEach(function (k) { if (!b || JSON.stringify(b[k]) !== JSON.stringify(n[k])) patch[k] = n[k]; });
+    if (b) Object.keys(b).forEach(function (k) { if (!(k in n)) remove.push(k); });
+    return { patch: patch, remove: remove, empty: !Object.keys(patch).length && !remove.length };
+  }
   /* the effective choices: stored ones, then the address wins where it names a value.
      hash params: tab, by, range (device page), preset, metrics (a,b), devices (1,2), pick, agg, bucket, compare, srange, from, to */
   function mergePrefs(stored, params) {
@@ -620,7 +628,7 @@
     validateCommand: validateCommand, commandFinal: commandFinal, heatmap: heatmap,
     allBucket: allBucket, timeTicks: timeTicks, heading: heading, PRESETS: PRESETS, AGGS: AGGS, BUCKETS: BUCKETS, COMPARES: COMPARES, availableMetrics: availableMetrics,
     builderDefaults: builderDefaults, cleanSelection: cleanSelection, period: period, autoBucket: autoBucket, bucketStart: bucketStart, hourValues: hourValues, aggregate: aggregate,
-    chartsByUnit: chartsByUnit, chartsByMetric: chartsByMetric, noDataSpans: noDataSpans, valuesAt: valuesAt, deviceColour: deviceColour, hasRooms: hasRooms, COLOURS: COLOURS, prefsKey: prefsKey, mergePrefs: mergePrefs, hasMetric: hasMetric, yScale: yScale, dayProfile: dayProfile, energyFromPower: energyFromPower, pointCount: pointCount, tooFew: tooFew, flatPoints: flatPoints };
+    chartsByUnit: chartsByUnit, chartsByMetric: chartsByMetric, noDataSpans: noDataSpans, valuesAt: valuesAt, deviceColour: deviceColour, hasRooms: hasRooms, COLOURS: COLOURS, prefsKey: prefsKey, prefsPatch: prefsPatch, mergePrefs: mergePrefs, hasMetric: hasMetric, yScale: yScale, dayProfile: dayProfile, energyFromPower: energyFromPower, pointCount: pointCount, tooFew: tooFew, flatPoints: flatPoints };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DevicesData = api;
 })(typeof window !== 'undefined' ? window : this);

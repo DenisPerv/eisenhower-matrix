@@ -1587,7 +1587,10 @@ function openTask(id, swap, draft) {
   const decHtml = !dec && !dq && !dv ? '' : `<div class="field fdec" role="group" aria-labelledby="t-dec-l"><span class="flabel" id="t-dec-l">${dq || dv ? 'Decision needed' : 'Decision'}${dqCls}</span>${dv ? dvHtml(dv, dq, !!(TS.dq && !TS.dq.answered && TS.dq.can)) : ''}${dq ? '<div id="t-dq"></div>' : ''}${dec ? `<div class="fdec-b">${decBtns}${quadHtml}</div>` : ''}${decState ? `<p class="fdec-s" id="t-dec-s">${esc(decState)}</p>` : ''}</div>`;
   /* web: openTask planHtml (HomeOS W4-2, db/052): Approve plan for a household person who may edit the task, a fallback when no master runs */
   const planV = draft ? null : C.planReadyOf(t);
-  const planHtml = planV && !ro && me() && me().is_household ? `<div class="field fdec" role="group" aria-labelledby="t-pa-l"><span class="flabel" id="t-pa-l">Plan v${planV} ready</span><p class="hint">${esc(C.PLAN_APPROVE_HINT)}</p><p class="hint" id="t-pa-s" role="status" hidden></p><div class="fdec-b"><button type="button" class="btn primary" data-act="t-approve">Approve plan v${planV}</button></div></div>` : '';
+  /* web: planQ (HomeOS wave 5 #14): on a card that asks questions the approval is one more question of Decision needed, sent by Send answer */
+  const planQ = TS.dq && planV && !ro && me() && me().is_household && !TS.dq.answered && TS.dq.can ? C.planQuestion(planV) : null;
+  if (planQ) { TS.dq.qs0 = TS.dq.qs; TS.dq.qs = TS.dq.qs.concat([planQ]); TS.dq.planQ = planQ; }
+  const planHtml = planV && !ro && me() && me().is_household && !planQ ? `<div class="field fdec" role="group" aria-labelledby="t-pa-l"><span class="flabel" id="t-pa-l">Plan v${planV} ready</span><p class="hint">${esc(C.PLAN_APPROVE_HINT)}</p><p class="hint" id="t-pa-s" role="status" hidden></p><div class="fdec-b"><button type="button" class="btn primary" data-act="t-approve">Approve plan v${planV}</button></div></div>` : '';
   /* the sheet draws cardLayout.zones.task (web: the task window's sections): C.taskLayoutView gives the sections in order, each section's
      cells stacked into one column here. A block this page has no field for (format) is skipped; a hidden block, or a field the layout does not
      place, is still rendered inside a hidden box, so Save keeps its value. Tags: one block per tag list (tl:<id>), starred lists first */
@@ -1694,7 +1697,7 @@ function drawDq(focus) {
   const strip = [card.onAnswer.length ? `<b>Per answer</b> ${esc(card.onAnswer.join('; '))}` : '', card.ifNoAnswer ? `<b>If no answer</b> ${esc(card.ifNoAnswer)}` : ''].filter(Boolean);
   let h = (strip.length ? `<p class="hint dq-strip">${strip.join('<br>')}</p>` : '') + (card.preamble ? `<p class="hint">${esc(card.preamble)}</p>` : '');
   if (!Q.answered && Q.can) {
-    h += qs.map((x, i) => `<fieldset class="dq"><legend>${qs.length > 1 ? (i + 1) + '. ' : ''}${esc(x.q)}</legend>${x.more.map(m => `<p class="hint">${esc(m)}</p>`).join('')}${dqRows(Q, x, i)}</fieldset>`).join('');
+    h += qs.map((x, i) => `<fieldset class="dq${x.plan ? ' dq-plan' : ''}"><legend>${(Q.qs0 || qs).length > 1 && !x.plan ? (i + 1) + '. ' : ''}${esc(x.q)}</legend>${x.more.map(m => `<p class="hint">${esc(m)}</p>`).join('')}${dqRows(Q, x, i)}</fieldset>`).join('');
     if (card.facts.length && !TS.dv) h += `<details class="dq-facts" open><summary>Facts</summary><ul>${card.facts.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`;
     h += Q.declining
       ? `<div class="dq-decl"><label class="field"><span>Reason (optional)</span><textarea class="inp" id="t-dq-why" rows="2" maxlength="500">${esc(Q.reason)}</textarea></label><div class="fdec-b"><button type="button" class="btn" data-act="t-dq-keep">Keep the card</button><button type="button" class="btn danger" data-act="t-dq-go">${Q.dec ? 'Decline card' : 'Send decline'}</button></div></div>`
@@ -1713,8 +1716,18 @@ function dqReady() { const Q = TS && TS.dq, b = $('#t-dq [data-act="t-dq-send"]'
 async function sendDq(v) {
   const Q = TS && TS.dq; if (!Q || TS.ro) return;
   if (v === 1 && !dqComplete(Q)) return;
-  const st = TS;
-  st.decAnswer = v === 0 ? C.decisionAnswerText(Q.qs, [], { reason: Q.reason }) : C.decisionAnswerText(Q.qs, Q.qs.map((x, i) => dqAnswer(Q, i)));
+  const st = TS, own = Q.qs0 || Q.qs, pa = Q.planQ && v === 1 ? C.planAnswer(Q.planQ, dqAnswer(Q, Q.qs.length - 1)) : null;
+  /* web: sendDec. The plan question answered Approve: approve_plan first (the task must be open and unchanged), then the answers */
+  if (pa && pa.approve) {
+    const hn = $('#t-dq-hint');
+    if (dirty()) { if (hn) hn.textContent = 'Save or discard your other changes first: approving changes the task.'; return; }
+    if (hn) hn.textContent = 'Approving…';
+    const r = await D.approvePlan(st.id);
+    if (!r.ok) { if (hn) hn.textContent = r.text; return; }
+    if (!own.length) { resetPicker('t'); TS = null; closeDlg('dlg-task'); renderAll(); toast('Plan approved.'); return; }
+  }
+  const t0 = v === 0 ? C.decisionAnswerText(own, [], { reason: Q.reason }) : C.decisionAnswerText(own, own.map((x, i) => dqAnswer(Q, i)));
+  st.decAnswer = pa && pa.line ? (t0 ? t0 + '\n' : '') + pa.line : t0;
   const nx = nextOf(st.id);
   if (!(await saveTask(Q.dec ? v : undefined))) { st.decAnswer = null; return; }
   openTask(nx || st.id, true); renderAll();

@@ -563,7 +563,11 @@ test('task window layout v3 survives a phone write; a stored v2 task layout arri
     assert.equal((await d.loadAll()).ok, true);
     d.setPrefs({ theme: 'dark' });
     await d.writePrefs();
-    const got = saved[saved.length - 1].cardLayout.zones.task;
+    // writes merge by key (db/054; here the fallback: read, merge, write): only theme changed, so the row keeps the layout it holds
+    // and the phone shows it migrated
+    assert.equal(saved[saved.length - 1].theme, 'dark');
+    assert.deepEqual(saved[saved.length - 1].cardLayout.zones.task, stored);
+    const got = d.prefs.cardLayout.zones.task;
     if (want) assert.deepEqual(got, want);
     else { assert.equal(got.v, 3); assert.deepEqual(got.sections.map(s => s.id), ['header', 'top', 'main', 'bottom']); assert.deepEqual(got.sections[3].cells[0].slice(0, 2), ['tagsearch', 'tl:*']); }
   }
@@ -631,7 +635,8 @@ test('tag lists (tags round): an old prefs row is migrated to the full order wit
   await until(() => saved.length > 0);
   assert.deepEqual(saved[0].tagListOrder, [A, B, S]);
   assert.equal(saved[0].tagListOrderV, 2);
-  assert.equal('tagListsOpen' in saved[0], false);
+  // a key this version does not know (tagListsOpen, an older client's) stays in the row: writes merge by key (db/054)
+  assert.deepEqual(saved[0].tagListsOpen, { [A]: true });
   // ★ (web: toggleTagListFav): any number, also a shared list; off again
   assert.equal(d.toggleTagListFav(S), true);
   assert.deepEqual(d.prefs.tagListFavs, [A, S]);
@@ -1061,4 +1066,48 @@ test('W4-4 (db/053): one answer wins - a save meeting another answer says who an
   refuse = true;
   const r = d.saveTask(ITEM, { title: 'Move x to y? 2' });
   if (r) await until(() => d.pending === 0);
+});
+
+// HomeOS wave 5 #4: writes merge by key through db/054 rpc/merge_preferences; an older and a newer client writing in turn keep both keys
+test('preferences: writes send only the changed keys through rpc/merge_preferences; unknown keys stay; old and new clients keep both', async () => {
+  let row = { version: 2, theme: 'light', futureKey: { from: 'a newer client' }, tagListOrderV: 2 };
+  const calls = [];
+  const f = fakeSupabase([
+    ['GET', /^\/rest\/v1\/preferences/, () => [200, [{ prefs: JSON.parse(JSON.stringify(row)) }]]],
+    ['POST', /^\/rest\/v1\/rpc\/merge_preferences/, (m, body) => { calls.push(body); row = C.mergePrefs(row, body.p_patch, body.p_remove); return [200, row]; }],
+    ['POST', /^\/rest\/v1\/preferences/, () => { throw new Error('no whole-row write when db/054 is there'); }],
+  ]);
+  const d = make(f);
+  await signIn(d, true);
+  assert.equal((await d.loadAll()).ok, true);
+  d.setPrefs({ theme: 'dark' });
+  await d.writePrefs();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].p_app, 'tasksdashboard');
+  // setPrefs also writes the phone's list order (it was empty in the row); nothing else goes out
+  assert.deepEqual(Object.keys(calls[0].p_patch).filter(k => k !== 'listOrder').sort(), ['theme', 'version']);
+  assert.deepEqual(calls[0].p_remove, []);
+  assert.deepEqual(row.futureKey, { from: 'a newer client' });
+  // another device changes saveCloses meanwhile; this phone then changes view: both survive
+  row.saveCloses = true;
+  d.setPrefs({ view: 'review' });
+  await d.writePrefs();
+  assert.equal(row.saveCloses, true);
+  assert.equal(row.view, 'review');
+  assert.equal(row.theme, 'dark');
+  // nothing changed: nothing sent
+  await d.writePrefs();
+  assert.equal(calls.length, 2);
+});
+
+test('preferences core: prefsDiff names changed and removed keys only; mergePrefs is (row - remove) || patch', () => {
+  const d = C.prefsDiff({ a: 1, b: { x: 1, y: 2 }, c: 3 }, { a: 1, b: { y: 2, x: 1 }, d: 4 });
+  assert.deepEqual(d.patch, { d: 4 });
+  assert.deepEqual(d.remove, ['c']);
+  assert.equal(C.prefsDiff({ a: 1 }, { a: 1 }).empty, true);
+  assert.deepEqual(C.prefsDiff(null, { a: 1 }).patch, { a: 1 });
+  assert.deepEqual(C.mergePrefs({ a: 1, keep: 'x', c: 3 }, { a: 2 }, ['c']), { a: 2, keep: 'x' });
+  assert.equal(C.noMergeRpc({ ok: false, status: 404, err: {} }), true);
+  assert.equal(C.noMergeRpc({ ok: false, status: 400, err: { code: 'PGRST202' } }), true);
+  assert.equal(C.noMergeRpc({ ok: false, status: 403, err: { code: '42501' } }), false);
 });

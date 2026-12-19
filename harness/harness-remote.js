@@ -214,8 +214,25 @@
   // #207: the address of a run, its device included when known
   function runHash(ts, dev) { return '#run=' + ts + (dev ? '&device=' + dev : ''); }
 
+  // ---------- the page's own settings in the database (HomeOS wave 5 #4) ----------
+  // The view (Modern / Classic), the zoom, the panel layout of each view and the Configurations tab were kept only in this browser's
+  // localStorage. They now live in the person's preferences row app 'harness-ui' (db/054 rpc/merge_preferences, by key); localStorage
+  // stays as the offline cache harness.js and config.js read at start. The database wins when both have a key; a key only this browser
+  // has goes up (the first visit after the change); a key changed here goes up 1 s later, by itself.
+  var UI_APP = 'harness-ui', UI_KEYS = ['eis-zoom', 'eis-cfg-tab', 'eisenhower-harness-view', 'eisenhower-harness-prefs-modern', 'eisenhower-harness-prefs-classic'];
+  // local, remote: { key: string } (remote null = no row yet) -> { setLocal: { key: string }, push: { key: string } }
+  function mirrorPlan(local, remote, keys) {
+    var setLocal = {}, push = {}, l = local || {}, r = remote && typeof remote === 'object' ? remote : null;
+    (keys || UI_KEYS).forEach(function (k) {
+      var lv = typeof l[k] === 'string' ? l[k] : null, rv = r && typeof r[k] === 'string' ? r[k] : null;
+      if (rv !== null) { if (lv !== rv) setLocal[k] = rv; }
+      else if (lv !== null) push[k] = lv;
+    });
+    return { setLocal: setLocal, push: push };
+  }
+
   // ---------- the browser side ----------
-  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { SILENT_MS: SILENT_MS, clockOffset: clockOffset, partsAtHead: partsAtHead, freshness: freshness, hhmm: hhmm, lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, runRows: runRows, pickRun: pickRun, runHash: runHash, commandArgs: commandArgs, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave }; return; }
+  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { SILENT_MS: SILENT_MS, clockOffset: clockOffset, partsAtHead: partsAtHead, freshness: freshness, hhmm: hhmm, lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, runRows: runRows, pickRun: pickRun, runHash: runHash, commandArgs: commandArgs, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave, UI_APP: UI_APP, UI_KEYS: UI_KEYS, mirrorPlan: mirrorPlan }; return; }
   var W = window, CFG = null, session = null, me = null, device = null, devices = {}, heads = [], roles = {}, lastLimits = null, sessionList = {}, headAt = {};
   var offsetMs = 0, offsetAt = 0, readAt = null, DEV_COLS = 'device,label,owner_id,beat_at,state,controls', DEV_COLS_W3 = DEV_COLS + ',last_push_at,last_push_error,code', devCols = DEV_COLS_W3;
   var dbNow = function () { return Date.now() + offsetMs; };   // W3-2: the database's clock
@@ -318,6 +335,43 @@
     me = s.user && s.user.id;
     return Promise.all([syncClock(), loadDevices(), loadHeads(), rest('list_members?select=list_id,role&profile_id=eq.' + q(me)).then(function (r) { roles = {}; (r || []).forEach(function (m) { roles[m.list_id] = m.role; }); }).catch(function () { roles = {}; })]).then(openRun);
   });
+
+  // the page's settings: every write of a UI key to localStorage (harness.js, config.js) is sent by key; the row read once at start
+  var uiPending = {}, uiRemove = {}, uiTimer = 0, uiApplying = false;
+  function uiFlush() {
+    uiTimer = 0;
+    var patch = uiPending, remove = Object.keys(uiRemove); uiPending = {}; uiRemove = {};
+    if (!Object.keys(patch).length && !remove.length) return;
+    ready.then(function () { return rpc('merge_preferences', { p_app: UI_APP, p_patch: patch, p_remove: remove }); }).catch(function () { /* offline or before db/054: the cache keeps it */ });
+  }
+  function uiQueue(k, v) {
+    if (uiApplying || UI_KEYS.indexOf(k) < 0) return;
+    if (v === null) { delete uiPending[k]; uiRemove[k] = 1; } else { uiPending[k] = v; delete uiRemove[k]; }
+    clearTimeout(uiTimer); uiTimer = setTimeout(uiFlush, 1000);
+  }
+  store(function () {
+    var P = W.Storage && W.Storage.prototype, set0 = P.setItem, del0 = P.removeItem;
+    P.setItem = function (k, v) { var r = set0.apply(this, arguments); if (this === W.localStorage) uiQueue(String(k), String(v)); return r; };
+    P.removeItem = function (k) { var r = del0.apply(this, arguments); if (this === W.localStorage) uiQueue(String(k), null); return r; };
+  });
+  // the row wins: its values go into the cache and, when harness.js already started, into the open page
+  function uiApply(set) {
+    uiApplying = true;
+    try { Object.keys(set).forEach(function (k) { ls.set(k, set[k]); }); } finally { uiApplying = false; }
+    store(function () {
+      if (!W.ZM) return;   // harness.js has not started: it reads the cache itself
+      if ('eisenhower-harness-view' in set && typeof W.setView === 'function') W.setView(set['eisenhower-harness-view'] === 'classic' ? 'classic' : 'modern');
+      if ((('eisenhower-harness-prefs-modern' in set) || ('eisenhower-harness-prefs-classic' in set)) && typeof W.loadP === 'function') { W.PR = W.loadP(W.VIEW); if (typeof W.applyLayout === 'function') W.applyLayout(); if (typeof W.syncDocks === 'function') W.syncDocks(true); }
+      if ('eis-zoom' in set && typeof W.zoomUser === 'function') W.zoomUser(+set['eis-zoom'] || 1);
+    });
+  }
+  ready.then(function () { return rest('preferences?select=prefs&profile_id=eq.' + q(me) + '&app=eq.' + UI_APP); }).then(function (rows) {
+    var local = {}; UI_KEYS.forEach(function (k) { var v = ls.get(k); if (v !== null) local[k] = v; });
+    var plan = mirrorPlan(local, rows && rows[0] ? rows[0].prefs : null);
+    if (Object.keys(plan.setLocal).length) uiApply(plan.setLocal);
+    Object.keys(plan.push).forEach(function (k) { uiPending[k] = plan.push[k]; });
+    if (Object.keys(plan.push).length) uiFlush();
+  }).catch(function () { /* signed out or offline: the cache only */ });
 
   function household(ts, field) {
     return rest('harness_parts?select=v:body->' + field + '&device=eq.' + q(device) + '&run_ts=eq.' + q(ts) + '&part=eq.household').then(function (r) { return r && r[0] ? r[0].v : null; });

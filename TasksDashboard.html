@@ -2098,6 +2098,17 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     const v = Number(last[1]), a = isPlain(t.ai) && isPlain(t.ai.approval) ? t.ai.approval : null;
     return a && Number(a.plan_version) === v ? null : v;
   }
+  // HomeOS wave 5 #14: one Decision section. When a card asks questions and its plan waits for approval, the approval is one more question
+  // there (last, unnumbered), sent with the other answers by the one Send answer: Approve runs approve_plan first; Changes needed (or an
+  // own answer, the change wanted) adds the line "Changes needed[: text]" under ## Your answer, the line approve.js and planReadyOf read
+  const planQuestion = v => ({ q: 'Approve plan v' + v + '?', options: ['Approve plan v' + v, 'Changes needed'], more: [], recIndex: -1, ownLetter: 'C', plan: v });
+  // the answer to it: { approve: true } or { line: 'Changes needed…' }; null = not answered
+  function planAnswer(q, a) {
+    const s = String(a || '').replace(/\s+/g, ' ').trim();
+    if (!q || !s) return null;
+    if (s === q.options[0]) return { approve: true };
+    return { line: s === q.options[1] ? 'Changes needed' : 'Changes needed: ' + s.replace(/^changes needed:?\s*/i, '') };
+  }
   const PLAN_APPROVE_HINT = 'No master has approved it yet. Approving here adds "Approved by <you> · plan v<n>" and the record a Do session checks. Read the plan in the description first.';
   // the text under the button when approve_plan refuses (restError's { code, message })
   function approvePlanError(err) {
@@ -2191,8 +2202,8 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     const held = [], keep = h => { held.push(h); return '\u0000' + (held.length - 1) + '\u0000'; };
     return escHtml(String(s || '').replace(/\u0000/g, ''))
       .replace(/`([^`\n]+)`/g, (m, c) => keep('<code>' + c + '</code>'))
-      .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => /^https?:\/\//i.test(url) && !/&(?:quot|#39|lt|gt);/.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener">') + text.replace(/https?:\/\//gi, keep) + keep('</a>') : m)
-      .replace(/(?<![\w\u0000]|\]\()https?:\/\/(?:(?!&(?:quot|#39|lt|gt);)[^\s\u0000])+/gi, m => { const url = bareUrl(m); return url ? keep('<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>') + m.slice(url.length) : m; })
+      .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => /^https?:\/\//i.test(url) && !/&(?:quot|#39|lt|gt);/.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">') + text.replace(/https?:\/\//gi, keep) + keep('</a>') : m)
+      .replace(/(?<![\w\u0000]|\]\()https?:\/\/(?:(?!&(?:quot|#39|lt|gt);)[^\s\u0000])+/gi, m => { const url = bareUrl(m); return url ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>') + m.slice(url.length) : m; })
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(?!\s)(.+?)\*/g, '<em>$1</em>')
       .replace(/\u0000(\d+)\u0000/g, (m, i) => held[Number(i)]);
   }
@@ -2820,6 +2831,26 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     return (ids || []).slice();
   }
   const rowFromPrefs = (profileId, prefs) => ({ profile_id: profileId, app: 'tasksdashboard', prefs: Object.assign(clone(prefs), { version: 2 }) });
+  // writes merge by key (db/054 merge_preferences, HomeOS wave 5 #4): only the top-level keys that differ from what this client last
+  // wrote or read go out; a key this version does not know (written by a newer client) is never sent, so it is never dropped.
+  // base null = nothing known yet: every key of next goes out (still a merge, the row's other keys stay)
+  const PREFS_APP = 'tasksdashboard';
+  const canonJson = v => JSON.stringify(v, (k, x) => isObj(x) ? Object.fromEntries(Object.keys(x).sort().map(y => [y, x[y]])) : x);
+  function prefsDiff(base, next) {
+    const n = isObj(next) ? next : {}, b = isObj(base) ? base : null, patch = {}, remove = [];
+    Object.keys(n).forEach(k => { if (n[k] === undefined) return; if (!b || canonJson(b[k]) !== canonJson(n[k])) patch[k] = clone(n[k]); });
+    if (b) Object.keys(b).forEach(k => { if (!(k in n) || n[k] === undefined) remove.push(k); });
+    return { patch, remove, empty: !Object.keys(patch).length && !remove.length };
+  }
+  // what the database does with a merge (and the fallback before db/054: read, merge here, write the merged row): (row - remove) || patch
+  function mergePrefs(row, patch, remove) {
+    const out = isObj(row) ? clone(row) : {};
+    (remove || []).forEach(k => { delete out[k]; });
+    Object.keys(patch || {}).forEach(k => { out[k] = clone(patch[k]); });
+    return out;
+  }
+  // a database without db/054: PostgREST answers PGRST202 (no such function) or 404
+  const noMergeRpc = r => !!r && !r.ok && (r.status === 404 || (r.err && r.err.code === 'PGRST202'));
 
   // display quadrant for an item without one (CLI without --q, other projects); never written back
   function deriveQuadrant(t, settings, now) {
@@ -3879,7 +3910,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
@@ -4466,6 +4497,9 @@ async function loadAll() {
   render();
   // the axes clamp to the window on the first render, so "unchanged" is measured after it
   lastWritten = prefsExists && !mig ? prefsText() : null;
+  // the base of the next key diff: what the row holds as this version reads it (a migration's keys and a missing row go out)
+  prefsBase = prefsExists ? JSON.parse(prefsText()) : null;
+  if (prefsBase && mig) Object.keys(mig).forEach(k => { delete prefsBase[k]; });
   if (!prefsExists || mig) savePrefsSoon();
   startPolling();
   flushAll();
@@ -4708,7 +4742,7 @@ async function poll(meta) {
 }
 
 // ---- preferences v2: one row per person (preferences, app tasksdashboard), upserted 1 s after a change when they differ ----
-let themePref = 'auto', lastWritten = null, prefsTimer = 0;
+let themePref = 'auto', lastWritten = null, prefsBase = null, prefsTimer = 0;
 let cardLayout = C.readCardLayout(null), welcomeSeen = false, welcomeVersion = 0; // round 3: Card layout and the first-login welcome
 let saveCloses = false; // Save closes the open task (prefs.saveCloses, Card layout Options)
 let taskSwitcher = 'standard'; // how the task window moves between tasks (Card layout; the deck reads it when it opens)
@@ -4756,9 +4790,20 @@ async function writePrefs() {
   if (!me || !session || boot.gate) return;
   const text = prefsText();
   if (text === lastWritten) return;
-  const r = await rest('POST', 'preferences?on_conflict=profile_id,app', C.rowFromPrefs(me.id, collectPrefs()), { Prefer: 'resolution=merge-duplicates,return=minimal' });
-  if (r.ok) { lastWritten = text; prefsExists = true; }
+  const next = JSON.parse(text), d = C.prefsDiff(prefsBase, next);
+  const r = d.empty ? { ok: true } : await mergePrefsRow(C.PREFS_APP, Object.assign(d.patch, { version: 2 }), d.remove);
+  if (r.ok) { lastWritten = text; prefsBase = next; prefsExists = true; }
   else if (!r.err.retry && r.status !== 401) toast('Preferences not saved: ' + r.err.message);
+}
+// db/054 merge_preferences: the row keeps every key this write does not name (other versions', other devices'); before db/054 the
+// row is read, merged here and written whole (still no key dropped, but two writers at the same moment can race)
+async function mergePrefsRow(app, patch, remove) {
+  const r = await rest('POST', 'rpc/merge_preferences', { p_app: app, p_patch: patch, p_remove: remove || [] });
+  if (!C.noMergeRpc(r)) return r;
+  const cur = await rest('GET', 'preferences?select=prefs&profile_id=eq.' + me.id + '&app=eq.' + app);
+  if (!cur.ok) return cur;
+  const row = C.mergePrefs(cur.json.length ? cur.json[0].prefs : {}, patch, remove);
+  return rest('POST', 'preferences?on_conflict=profile_id,app', { profile_id: me.id, app, prefs: row }, { Prefer: 'resolution=merge-duplicates,return=minimal' });
 }
 
 // ---- gates: config, loading, the sign-in form, unreachable (Retry), a login without a profile ----
@@ -4830,7 +4875,7 @@ function cardHtml(t, q, g) {
   if (!expanded) {
     const sub = C.LAYOUT_ZONES.flatMap(k => Z[k]).filter(b => !off.has(b)).map(b => (b === 'facts' ? facts.map(x => '<span>' + esc(x) + '</span>').join('') : '') +
       (b === 'facts' || /^tl:/.test(b) ? tagsOf(b).map(x => '<span class="tagtxt">' + esc(LABEL[x]) + '</span>').join('') : '')).join('');
-    return open + num + '<span class="t">' + mdInline(t.title) + '</span>' + badges + meta + arrow + done + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>';
+    return open + num + '<span class="t">' + C.renderInline(t.title) + '</span>' + badges + meta + arrow + done + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>';
   }
   // no "urgent (manual)" badge (Maksym, 2026-10-29: not needed). The pin (urgent_pin) is still set by a drag across the urgency
   // line and still counts for a task without a stored quadrant (deriveQuadrant); the empty cell keeps the card's grid
@@ -4844,7 +4889,7 @@ function cardHtml(t, q, g) {
     : tagsOf(b).length ? '<div class="tags" data-tl="' + esc(b.slice(3)) + '">' + tagsOf(b).map(x => '<span class="tagtxt">' + esc(LABEL[x]) + '</span>').join('') + '</div>' : '';
   const zone = k => Z[k].map(blk).join('');
   const top = zone('top'), body = zone('main'), bot = zone('bottom');
-  return open + (top ? '<div class="details cz-top">' + top + '</div>' : '') + num + '<span class="t">' + mdInline(t.title) + '</span>' + badges + pin + meta + arrow + done +
+  return open + (top ? '<div class="details cz-top">' + top + '</div>' : '') + num + '<span class="t">' + C.renderInline(t.title) + '</span>' + badges + pin + meta + arrow + done +
     (body ? '<div class="details">' + body + '</div>' : '') + (bot ? '<div class="details cz-bot">' + bot + '</div>' : '') + '</div>';
 }
 // the faded parent of children whose parent is in another quadrant (not a card: no drag, not counted); it opens the parent
@@ -5655,7 +5700,9 @@ function openTask(id, quad, opts) {
   const leaseHtml = lvw ? '<p class="note flease' + (lvw.stale ? ' stale' : '') + '" role="note">' + esc(lvw.line) + '</p>' : '';
   // W4-2 (db/052): Approve plan for a household person who may edit the task, a fallback when no master runs (C.planReadyOf)
   const planV = t && !o.preview ? C.planReadyOf(t) : null;
-  const planHtml = planV && editable && me && me.is_household ? '<section class="dec fdec" id="fpa" aria-labelledby="fpa-h"><div class="dec-h"><h3 id="fpa-h">Plan v' + planV + ' ready</h3><span class="dbadge wait">Waiting for approval</span></div>' +
+  // wave 5 #14: on a card that asks questions the approval is a question of the Decision section (planQ below); this block only without one
+  const planQ = planV && editable && me && me.is_household && dqOn && !(dec ? dec.answer !== null : !!(ansOpen && ansOpen.text)) ? C.planQuestion(planV) : null;
+  const planHtml = planV && editable && me && me.is_household && !planQ ? '<section class="dec fdec" id="fpa" aria-labelledby="fpa-h"><div class="dec-h"><h3 id="fpa-h">Plan v' + planV + ' ready</h3><span class="dbadge wait">Waiting for approval</span></div>' +
     '<div class="dec-b"><p class="help">' + esc(C.PLAN_APPROVE_HINT) + '</p><p class="help" id="fpa-s" role="status" hidden></p><div class="dec-actions"><span class="hint"></span><button type="button" class="dec-yes" id="fpa-go">Approve plan v' + planV + '</button></div></div></section>' : '';
   // the quadrant (2026-11-07, Anastasiia): four buttons under the title, the current one pressed. A pick is an unsaved change; Save
   // applies it as a drag does (C.quadPick: stored quadrant, pin; on top of the new quadrant), in the window's one write. A new task
@@ -6143,7 +6190,10 @@ function openTask(id, quad, opts) {
   // ---- T16: the Decision section ----
   const fdx = dlg.querySelector('#fdx');
   const DS = { ans: [], own: [], ownOpen: [], declining: false, reason: '', histAll: false };
-  const qs = dqOn ? dqCard.questions : [];
+  const qs0 = dqOn ? dqCard.questions : [], qs = planQ ? qs0.concat([planQ]) : qs0;
+  // the answers written under ## Your answer: the card's own questions; the plan question adds its line (or approves) instead
+  const answerText = () => { const t0 = C.decisionAnswerText(qs0, qs0.map((x, i) => answerOf(i))), pa = planQ ? C.planAnswer(planQ, answerOf(qs.length - 1)) : null; return pa && pa.line ? (t0 ? t0 + '\n' : '') + pa.line : t0; };
+  const planApproves = () => !!planQ && !!(C.planAnswer(planQ, answerOf(qs.length - 1)) || {}).approve;
   // a question with no options has only the text box, always open (2026-12-18, Maksym: Send answer stayed off on #213 and #215)
   const answerOf = i => DS.ownOpen[i] || !(qs[i].options || []).length ? String(DS.own[i] || '').trim() || C.bareAnswer(qs[i], dec) : DS.ans[i] || C.bareAnswer(qs[i], dec);
   const complete = () => qs.every((x, i) => !!answerOf(i));
@@ -6183,7 +6233,7 @@ function openTask(id, quad, opts) {
         dqCard.ifNoAnswer ? '<span><b>If no answer</b> ' + esc(dqCard.ifNoAnswer) + '</span>' : ''].filter(Boolean).join('');
       body += (strip ? '<div class="dec-strip">' + strip + '</div>' : '') + (dqCard.preamble ? '<p class="help">' + esc(dqCard.preamble) + '</p>' : '');
       if (!answered && canAnswer) {
-        body += qs.map((x, i) => '<fieldset class="dq"><legend>' + (qs.length > 1 ? (i + 1) + '. ' : '') + esc(x.q) + '</legend>' + x.more.map(m => '<p class="more">' + esc(m) + '</p>').join('') +
+        body += qs.map((x, i) => '<fieldset class="dq' + (x.plan ? ' dq-plan' : '') + '"><legend>' + (qs0.length > 1 && !x.plan ? (i + 1) + '. ' : '') + esc(x.q) + '</legend>' + x.more.map(m => '<p class="more">' + esc(m) + '</p>').join('') +
           (() => {
             const own = '<div class="own"><label class="sr" for="dqo-' + i + '">Own answer to question ' + (i + 1) + '</label><input id="dqo-' + i + '" data-dqo="' + i + '" value="' + esc(DS.own[i] || '') + '" placeholder="Write your answer" maxlength="500" autocomplete="off"></div>';
             if (!x.options.length) return own;
@@ -6224,9 +6274,17 @@ function openTask(id, quad, opts) {
   };
   // an answer: the text under ## Your answer, then Save with it (and, on a card with two answers, the answer as the buttons gave it)
   let sending = false; // true while Send answer / Accept / Decline drives the Save click; a plain Save then runs the same path when every question has an answer
-  const sendDec = value => {
+  const sendDec = async value => {
     if (!fs) return;
-    decAnswer = !dqOn ? null : value === 0 ? C.decisionAnswerText(qs, [], { reason: DS.reason }) : C.decisionAnswerText(qs, qs.map((x, i) => answerOf(i)));
+    // the plan question answered Approve: approve_plan first (it needs the task open and unchanged), then the answers in the one Save
+    if (value === 1 && planApproves()) {
+      if (dirty()) { const h = fdx && fdx.querySelector('#dq-hint'); if (h) h.textContent = 'Save or discard your other changes first: approving changes the task.'; return; }
+      const h = fdx && fdx.querySelector('#dq-hint'); if (h) h.textContent = 'Approving…';
+      const r = await approvePlan(t);
+      if (!r.ok) { if (h) h.textContent = r.text; return; }
+      if (!qs0.length) { deck.dlg.close(); return; }
+    }
+    decAnswer = !dqOn ? null : value === 0 ? C.decisionAnswerText(qs0, [], { reason: DS.reason }) : answerText();
     if (dec) { decide = value; after = nav.next ? 'next' : null; }
     sending = true;
     try { fs.click(); } finally { sending = false; }
@@ -6262,7 +6320,9 @@ function openTask(id, quad, opts) {
     // Save on a Delegate card with questions does what Send answer does once every question has an answer (Send and Save are one operation);
     // with a missing answer nothing partial is written, the other edits are saved and the hint says what is missing
     if (!sending && dqOn && canAnswer && !answered && !DS.declining) {
-      if (complete()) { decAnswer = C.decisionAnswerText(qs, qs.map((x, i) => answerOf(i))); if (dec) { decide = 1; after = nav.next ? 'next' : null; } }
+      // the plan question needs Send answer (it approves first): Save with Approve picked goes the same way
+      if (complete() && planApproves()) { e.preventDefault(); saveBad = true; sendDec(1); return; }
+      if (complete()) { decAnswer = answerText(); if (dec) { decide = 1; after = nav.next ? 'next' : null; } }
       else if (qs.some((x, i) => !!answerOf(i))) {
         const h = fdx && fdx.querySelector('#dq-hint'); if (h) h.textContent = qs.length > 1 ? 'Not sent: answer every question, then press Send answer.' : 'Not sent: pick an answer, then press Send answer.';
         if (!dirty()) { e.preventDefault(); saveBad = true; return; }

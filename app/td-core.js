@@ -423,6 +423,17 @@
     const v = Number(last[1]), a = isPlain(t.ai) && isPlain(t.ai.approval) ? t.ai.approval : null;
     return a && Number(a.plan_version) === v ? null : v;
   }
+  // HomeOS wave 5 #14: one Decision section. When a card asks questions and its plan waits for approval, the approval is one more question
+  // there (last, unnumbered), sent with the other answers by the one Send answer: Approve runs approve_plan first; Changes needed (or an
+  // own answer, the change wanted) adds the line "Changes needed[: text]" under ## Your answer, the line approve.js and planReadyOf read
+  const planQuestion = v => ({ q: 'Approve plan v' + v + '?', options: ['Approve plan v' + v, 'Changes needed'], more: [], recIndex: -1, ownLetter: 'C', plan: v });
+  // the answer to it: { approve: true } or { line: 'Changes needed…' }; null = not answered
+  function planAnswer(q, a) {
+    const s = String(a || '').replace(/\s+/g, ' ').trim();
+    if (!q || !s) return null;
+    if (s === q.options[0]) return { approve: true };
+    return { line: s === q.options[1] ? 'Changes needed' : 'Changes needed: ' + s.replace(/^changes needed:?\s*/i, '') };
+  }
   const PLAN_APPROVE_HINT = 'No master has approved it yet. Approving here adds "Approved by <you> · plan v<n>" and the record a Do session checks. Read the plan in the description first.';
   // the text under the button when approve_plan refuses (restError's { code, message })
   function approvePlanError(err) {
@@ -516,8 +527,8 @@
     const held = [], keep = h => { held.push(h); return '\u0000' + (held.length - 1) + '\u0000'; };
     return escHtml(String(s || '').replace(/\u0000/g, ''))
       .replace(/`([^`\n]+)`/g, (m, c) => keep('<code>' + c + '</code>'))
-      .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => /^https?:\/\//i.test(url) && !/&(?:quot|#39|lt|gt);/.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener">') + text.replace(/https?:\/\//gi, keep) + keep('</a>') : m)
-      .replace(/(?<![\w\u0000]|\]\()https?:\/\/(?:(?!&(?:quot|#39|lt|gt);)[^\s\u0000])+/gi, m => { const url = bareUrl(m); return url ? keep('<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>') + m.slice(url.length) : m; })
+      .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => /^https?:\/\//i.test(url) && !/&(?:quot|#39|lt|gt);/.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">') + text.replace(/https?:\/\//gi, keep) + keep('</a>') : m)
+      .replace(/(?<![\w\u0000]|\]\()https?:\/\/(?:(?!&(?:quot|#39|lt|gt);)[^\s\u0000])+/gi, m => { const url = bareUrl(m); return url ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>') + m.slice(url.length) : m; })
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(?!\s)(.+?)\*/g, '<em>$1</em>')
       .replace(/\u0000(\d+)\u0000/g, (m, i) => held[Number(i)]);
   }
@@ -1145,6 +1156,26 @@
     return (ids || []).slice();
   }
   const rowFromPrefs = (profileId, prefs) => ({ profile_id: profileId, app: 'tasksdashboard', prefs: Object.assign(clone(prefs), { version: 2 }) });
+  // writes merge by key (db/054 merge_preferences, HomeOS wave 5 #4): only the top-level keys that differ from what this client last
+  // wrote or read go out; a key this version does not know (written by a newer client) is never sent, so it is never dropped.
+  // base null = nothing known yet: every key of next goes out (still a merge, the row's other keys stay)
+  const PREFS_APP = 'tasksdashboard';
+  const canonJson = v => JSON.stringify(v, (k, x) => isObj(x) ? Object.fromEntries(Object.keys(x).sort().map(y => [y, x[y]])) : x);
+  function prefsDiff(base, next) {
+    const n = isObj(next) ? next : {}, b = isObj(base) ? base : null, patch = {}, remove = [];
+    Object.keys(n).forEach(k => { if (n[k] === undefined) return; if (!b || canonJson(b[k]) !== canonJson(n[k])) patch[k] = clone(n[k]); });
+    if (b) Object.keys(b).forEach(k => { if (!(k in n) || n[k] === undefined) remove.push(k); });
+    return { patch, remove, empty: !Object.keys(patch).length && !remove.length };
+  }
+  // what the database does with a merge (and the fallback before db/054: read, merge here, write the merged row): (row - remove) || patch
+  function mergePrefs(row, patch, remove) {
+    const out = isObj(row) ? clone(row) : {};
+    (remove || []).forEach(k => { delete out[k]; });
+    Object.keys(patch || {}).forEach(k => { out[k] = clone(patch[k]); });
+    return out;
+  }
+  // a database without db/054: PostgREST answers PGRST202 (no such function) or 404
+  const noMergeRpc = r => !!r && !r.ok && (r.status === 404 || (r.err && r.err.code === 'PGRST202'));
 
   // display quadrant for an item without one (CLI without --q, other projects); never written back
   function deriveQuadrant(t, settings, now) {
@@ -2204,7 +2235,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,

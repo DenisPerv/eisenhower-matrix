@@ -748,7 +748,58 @@
 
   // ---------- remembered choices (per person: td.devices.prefs.<email>) ----------
   function loadPrefs(email) { prefsKey = DD.prefsKey(email); try { prefs = JSON.parse(ls.get(prefsKey) || '{}') || {}; } catch (e) { prefs = {}; } }
-  function savePrefs() { ls.set(prefsKey, JSON.stringify(prefs)); }
+  function savePrefs() { ls.set(prefsKey, JSON.stringify(prefs)); boardSoon(); }
+
+  // ---------- the choices in the database (HomeOS wave 5 #4) ----------
+  /* The person's TasksDashboardDB preferences row app 'devices', written by key through db/054 rpc/merge_preferences with the
+     board's session (td.auth on this origin, refreshed under the board's Web Lock td.refresh and told to its other tabs on the
+     BroadcastChannel td.auth). No board session (never signed in on /board/ in this browser) or no db/054: localStorage only. */
+  var boardS = null, boardSent = null, boardTimer = 0, sstore = { get: function (k) { return store(function () { return sessionStorage.getItem(k); }); }, set: function (k, v) { store(function () { sessionStorage.setItem(k, v); }); } };
+  function boardRefresh() {
+    if (!CFG || !CFG.supabaseUrl) return Promise.resolve(null);
+    if (boardS && boardS.expires_at - Date.now() > 60000) return Promise.resolve(boardS);
+    var run = function () {
+      var kind = null, tok = null;
+      [['local', ls], ['session', sstore]].some(function (p) { try { var v = JSON.parse(p[1].get('td.auth') || 'null'); if (v && typeof v.refresh_token === 'string') { kind = p[0]; tok = v.refresh_token; return true; } } catch (e) {} return false; });
+      if (!tok) return null;
+      return fetch(CFG.supabaseUrl + '/auth/v1/token?grant_type=refresh_token', { method: 'POST', headers: { apikey: CFG.publishableKey, 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: tok }) })
+        .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+        .then(function (x) {
+          if (!x.ok || !x.j.access_token) return null;
+          boardS = { access_token: x.j.access_token, refresh_token: x.j.refresh_token, expires_at: Date.now() + (x.j.expires_in || 3600) * 1000, user: x.j.user };
+          (kind === 'session' ? sstore : ls).set('td.auth', JSON.stringify({ refresh_token: boardS.refresh_token, uid: boardS.user && boardS.user.id }));
+          store(function () { var bc = new BroadcastChannel('td.auth'); bc.postMessage({ type: 'session', session: boardS }); bc.close(); });
+          return boardS;
+        });
+    };
+    var lock = store(function () { return navigator.locks; });
+    return Promise.resolve(lock ? lock.request('td.refresh', run) : run()).catch(function () { return null; });
+  }
+  function board(path, body) {
+    return boardRefresh().then(function (s) {
+      if (!s) return null;
+      return fetch(CFG.supabaseUrl + '/rest/v1/' + path, { method: body === undefined ? 'GET' : 'POST', headers: { apikey: CFG.publishableKey, Authorization: 'Bearer ' + s.access_token, 'Content-Type': 'application/json', 'x-homeos-via': 'app:devices' }, body: body === undefined ? undefined : JSON.stringify(body) })
+        .then(function (r) { return r.ok ? r.json().catch(function () { return null; }) : null; });
+    }).catch(function () { return null; });
+  }
+  function boardSoon() { clearTimeout(boardTimer); boardTimer = setTimeout(boardPush, 1000); }
+  function boardPush() {
+    if (boardSent === undefined) return;   // the row could not be read: write nothing over it
+    var d = DD.prefsPatch(boardSent, prefs), snap = JSON.parse(JSON.stringify(prefs));
+    if (d.empty) return;
+    board('rpc/merge_preferences', { p_app: 'devices', p_patch: d.patch, p_remove: d.remove }).then(function (r) { if (r) boardSent = snap; });
+  }
+  // the row wins over this browser's cache; keys only this browser has go up
+  function boardPull() {
+    boardSent = undefined;
+    return board('preferences?select=prefs&app=eq.devices').then(function (rows) {
+      if (!rows) return;   // no board session or not readable
+      var row = rows[0] && rows[0].prefs && typeof rows[0].prefs === 'object' ? rows[0].prefs : null;
+      boardSent = row ? JSON.parse(JSON.stringify(row)) : null;
+      if (row) { prefs = Object.assign({}, prefs, row); ls.set(prefsKey, JSON.stringify(prefs)); if (data) route(); }
+      boardPush();
+    });
+  }
   function remember(p) { prefs = DD.mergePrefs(prefs, p); savePrefs(); }
 
   // ---------- routing ----------
@@ -778,6 +829,7 @@
   function fail(msg) { main.textContent = ''; main.appendChild(el('p', 'state', msg)); }
   function who(s) {
     loadPrefs(s.email);
+    boardPull();
     var w = doc.getElementById('who'); w.textContent = '';
     w.appendChild(el('span', null, s.email || 'Signed in'));
     var b = el('button', 'link', 'Sign out'); b.type = 'button'; b.onclick = signOut; w.appendChild(b); w.hidden = false;

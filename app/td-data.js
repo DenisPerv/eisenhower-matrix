@@ -168,7 +168,7 @@
     let LISTS = [], LIST = {}, ROLE = {}, CATS = {}, HIDDEN_LISTS = [], NAMES = {}, HANDLE_NAMES = {}, TAG_LISTS = {}, TAG = {}, LABEL = {}, TAG_NAME = {}, INVITES = [], NOTICES = [];
     let tasks = [], maxSeen = 0, maxTagSeen = 0, maxTagDefSeen = 0, TAGS_UPDATED = false;
     let LINKS = new Map(), LINKS_READY = false, maxLinkSeen = 0;
-    let prefs = C.prefsFromRow(null), settings = C.readSettings(null), cardLayout = C.readCardLayout(null), prefsExists = false, lastWritten = null, prefsTimer = 0;
+    let prefs = C.prefsFromRow(null), settings = C.readSettings(null), cardLayout = C.readCardLayout(null), prefsExists = false, lastWritten = null, prefsBase = null, prefsTimer = 0;
     const NOTICE_TRIED = new Set();
     const Q = new Map(); const LQ = []; let lqBusy = false;
     let offline = false, conflictFlag = false, durable = !!qstore, pollTimer = 0, polling = false, loaded = false;
@@ -536,6 +536,9 @@
       const mig = C.tagListPrefsMigrate(prefs, TAG_LISTS, me.id, NAMES);
       if (mig) applyPrefs(Object.assign(JSON.parse(JSON.stringify(prefs)), mig));
       lastWritten = prefsExists && !mig ? JSON.stringify(prefs) : null;
+      // the base of the next key diff (web: load): a missing row and a migration's keys go out
+      prefsBase = prefsExists ? JSON.parse(JSON.stringify(prefs)) : null;
+      if (prefsBase && mig) Object.keys(mig).forEach(k => { delete prefsBase[k]; });
       if (!prefsExists || mig) savePrefsSoon();
       loaded = true;
       await withLock(LOCK_QUEUE, async () => { await rehydrate(); await flushQueued(); });
@@ -960,13 +963,23 @@
       if (!me || !session) return { ok: true };
       const text = JSON.stringify(prefs);
       if (text === lastWritten) return { ok: true };
-      const r = await rest('POST', 'preferences?on_conflict=profile_id,app', C.rowFromPrefs(me.id, prefs), { Prefer: 'resolution=merge-duplicates,return=minimal' });
-      if (r.ok) { lastWritten = text; prefsExists = true; }
+      const next = JSON.parse(text), d = C.prefsDiff(prefsBase, next);
+      const r = d.empty ? { ok: true } : await mergePrefsRow(C.PREFS_APP, Object.assign(d.patch, { version: 2 }), d.remove);
+      if (r.ok) { lastWritten = text; prefsBase = next; prefsExists = true; }
       else if (!r.err.retry && r.status !== 401) toast('Preferences not saved: ' + r.err.message, { kind: 'refused' });
       return r;
     }
 
     // ---- lists (web: openNewList create, archiveList, restoreList, openArchivedLists, hideList, leaveList, moveList) ----
+    // web: mergePrefsRow - db/054 merges the named keys and keeps the rest; before db/054: read, merge here, write the merged row
+    async function mergePrefsRow(app, patch, remove) {
+      const r = await rest('POST', 'rpc/merge_preferences', { p_app: app, p_patch: patch, p_remove: remove || [] });
+      if (!C.noMergeRpc(r)) return r;
+      const cur = await rest('GET', 'preferences?select=prefs&profile_id=eq.' + me.id + '&app=eq.' + app);
+      if (!cur.ok) return cur;
+      const row = C.mergePrefs(cur.json.length ? cur.json[0].prefs : {}, patch, remove);
+      return rest('POST', 'preferences?on_conflict=profile_id,app', { profile_id: me.id, app, prefs: row }, { Prefer: 'resolution=merge-duplicates,return=minimal' });
+    }
     async function afterMembership() { const r = await refreshMeta(); if (prefs.list !== 'all' && !LIST[prefs.list]) setPrefs({ list: 'all' }); return r; }
     async function createList(name, shared) {
       const n = String(name || '').trim();

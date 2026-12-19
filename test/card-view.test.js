@@ -16,7 +16,7 @@ test('renderMd: tables, headings, rules, links, inline code', () => {
   assert.match(h, /<hr>/);
   assert.match(h, /<div class="md-tbl" tabindex="0"><table><thead><tr><th>A<\/th><th>B<\/th><\/tr><\/thead><tbody><tr><td>1<\/td><td>2<\/td><\/tr><\/tbody><\/table><\/div>/);
   assert.match(h, /<ul><li>x<\/li><li class="md-sub">y<\/li><\/ul><ol><li>z<\/li><\/ol>/);
-  assert.match(h, /<a href="https:\/\/example\.com\/\?a=1&amp;b=2" target="_blank" rel="noopener">site<\/a>/);
+  assert.match(h, /<a href="https:\/\/example\.com\/\?a=1&amp;b=2" target="_blank" rel="noopener noreferrer">site<\/a>/);
 });
 
 test('renderMd: no HTML from the database, only http(s) links', () => {
@@ -37,7 +37,7 @@ test('renderMd: a numbered list split by text shows the written numbers', () => 
   assert.equal(C.renderMd('1. a\n2. b'), '<ol><li>a</li><li>b</li></ol>', 'a list from 1 carries no attribute');
 });
 
-const LINK = u => '<a href="' + u + '" target="_blank" rel="noopener">' + u + '</a>';
+const LINK = u => '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + u + '</a>';
 test('renderMd: a bare http(s) address is a link; the punctuation after it is not part of it', () => {
   assert.equal(C.renderMd('see https://a.example/p?x=1&y=2 now'), '<p>see ' + LINK('https://a.example/p?x=1&amp;y=2') + ' now</p>');
   assert.equal(C.renderMd('https://a.example/c, saved'), '<p>' + LINK('https://a.example/c') + ', saved</p>');
@@ -53,7 +53,7 @@ test('renderMd: no link where there is already one, in code, or without an addre
   assert.equal(count('[t](https://a.example)'), 1);
   assert.equal(count('[https://a.example](https://b.example)'), 1, 'an address as link text');
   assert.equal(count('[see https://a.example here](https://b.example)'), 1, 'an address inside link text');
-  assert.equal(C.renderMd('[https://a.example](https://b.example)'), '<p><a href="https://b.example" target="_blank" rel="noopener">https://a.example</a></p>');
+  assert.equal(C.renderMd('[https://a.example](https://b.example)'), '<p><a href="https://b.example" target="_blank" rel="noopener noreferrer">https://a.example</a></p>');
   [ '`https://a.example`', '```\nhttps://a.example\n```', 'xhttps://a.example', 'ftp://a.example', 'https://', 'https://.', '[x](https://a b)' ].forEach(s => assert.equal(count(s), 0, s));
 });
 
@@ -104,7 +104,7 @@ test('cardView: newest first, open answer on top, links last; a check card keeps
   assert.ok(c.blocks[0].indexOf('## What was done') < c.blocks[0].indexOf('## Deviations') && c.blocks[0].indexOf('## Deviations') < c.blocks[0].indexOf('## How to answer'));
   assert.equal(c.links, '## Links\n- [p](https://github.com/x)');
   const html = C.cardViewHtml(c);
-  assert.ok(html.indexOf('What was done') < html.indexOf('rel="noopener"'), 'links last');
+  assert.ok(html.indexOf('What was done') < html.indexOf('rel="noopener noreferrer"'), 'links last');
   assert.equal(C.cardViewHtml(v).split('md-blockrule').length - 1, 3, 'a rule between the blocks');
 });
 
@@ -338,4 +338,28 @@ test('W4-5b originOf: the origin line of an agent-made child or repair task; nul
   assert.match(web, /role === 'child' \? C\.originOf\(x\)/, 'the reason chip in the subtask list');
   assert.match(web, /g && g\.depth \? C\.originOf\(t\)/, 'the reason on a grouped child card');
   assert.match(web, /forigin/); assert.match(app, /forigin/);
+});
+
+// HomeOS wave 5 #10: links open in a new tab with no opener and no referrer; only http(s), never javascript:
+test('links: http(s) only, target _blank, rel noopener noreferrer; javascript: and data: stay text', () => {
+  assert.equal(C.renderInline('see https://example.com/x'), 'see <a href="https://example.com/x" target="_blank" rel="noopener noreferrer">https://example.com/x</a>');
+  assert.ok(!/<a /.test(C.renderInline('[x](javascript:alert(1))')));
+  assert.ok(!/<a /.test(C.renderInline('javascript:alert(1)')));
+  assert.ok(!/<a /.test(C.renderInline('[x](data:text/html,1)')));
+  assert.ok(!/<a /.test(C.renderMd('[x](JaVaScRiPt:alert(1))')));
+  assert.match(C.renderMd('- item https://a.example/p?q=1'), /href="https:\/\/a\.example\/p\?q=1" target="_blank" rel="noopener noreferrer"/);
+});
+
+// HomeOS wave 5 #14: the plan approval is one more question of the Decision section
+test('plan question: Approve approves; Changes needed or an own answer writes the line approve.js reads', () => {
+  const q = C.planQuestion(2);
+  assert.deepEqual(q.options, ['Approve plan v2', 'Changes needed']);
+  assert.equal(q.plan, 2);
+  assert.deepEqual(C.planAnswer(q, 'Approve plan v2'), { approve: true });
+  assert.deepEqual(C.planAnswer(q, 'Changes needed'), { line: 'Changes needed' });
+  assert.deepEqual(C.planAnswer(q, 'use the cheaper model'), { line: 'Changes needed: use the cheaper model' });
+  assert.equal(C.planAnswer(q, '  '), null);
+  // the line ends the plan's wait: planReadyOf reads it after the plan line
+  const t = { status: 'open', notes: 'Plan v2 ready for approval\n\n## Your answer\nChanges needed: x', ai: {} };
+  assert.equal(C.planReadyOf(t), null);
 });

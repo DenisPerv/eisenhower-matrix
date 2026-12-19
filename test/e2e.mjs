@@ -217,6 +217,16 @@ let B, MK, AN, ST, prefsSnap = {}, testLists = [], testTagLists = [];
 let ownSortSnap = {};
 const tagUndo = [];
 const canon = v => JSON.stringify(v, (k, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(y => [y, x[y]])) : x);
+// HomeOS wave 5 #4: the run never writes a person's whole preferences row. A check that sets a value writes only that key (db/054
+// rpc/merge_preferences; a database without it: read, merge, write the merged row), and cleanup puts back only the keys that differ
+// from the snapshot, so a key the run never touched (another device's change, a newer client's key) is never overwritten
+const mergeKeys = async (c, patch, remove = []) => {
+  const r = await c.rest('POST', 'rpc/merge_preferences', { p_app: 'tasksdashboard', p_patch: patch, p_remove: remove });
+  if (!core.noMergeRpc(r)) return r;
+  const cur = await c.rest('GET', 'preferences?select=prefs&profile_id=eq.' + c.uid + '&app=eq.tasksdashboard');
+  if (!cur.ok || !cur.json.length) return cur.ok ? { ok: false, err: { message: 'no preferences row' } } : cur;
+  return c.rest('PATCH', 'preferences?profile_id=eq.' + c.uid + '&app=eq.tasksdashboard', { prefs: core.mergePrefs(cur.json[0].prefs, patch, remove) });
+};
 const clients = []; // every session this run made is logged out at the end
 const grantFor = async who => { const c = await connect(env, who, { core, via: 'script:e2e', runId: RUN }); clients.push(c); return c.session; };
 const mkItem = async (title, extra = {}) => {
@@ -252,13 +262,14 @@ async function cleanup() {
   for (const [who, c] of [['maksym', MK], ['anastasiia', AN]]) {
     if (prefsSnap[who] === undefined) continue;
     if (prefsSnap[who] === null) { leftovers.push(`a preferences row for ${who} that did not exist before`); continue; }
-    const want = core.rowFromPrefs(c.uid, prefsSnap[who]);
-    const r = await c.rest('POST', 'preferences?on_conflict=profile_id,app', want, { Prefer: 'resolution=merge-duplicates,return=minimal' });
-    if (!r.ok) leftovers.push(`preferences of ${who} not restored: ${r.err.message}`);
+    // only the keys the run changed go back (no whole-row write): a key that equals the snapshot is not written at all
+    const now0 = await c.rest('GET', 'preferences?select=prefs&profile_id=eq.' + c.uid + '&app=eq.tasksdashboard');
+    const cur = now0.ok && now0.json[0] ? now0.json[0].prefs : {}, d = core.prefsDiff(cur, prefsSnap[who]);
+    if (!d.empty) { const r = await mergeKeys(c, d.patch, d.remove); if (!r.ok) leftovers.push(`preferences of ${who} not restored: ${r.err.message}`); }
     // read back: the whole row equals the snapshot (tagListFavs, tagListOrder, tagListOrderV, taskSwitcher, cardLayout included)
     const back = await c.rest('GET', 'preferences?select=prefs&profile_id=eq.' + c.uid + '&app=eq.tasksdashboard');
-    const same = back.ok && back.json[0] && canon(back.json[0].prefs) === canon(want.prefs);
-    rows.push(`| cleanup | preferences of ${who} read back equal the snapshot (incl. tagListFavs, tagListOrder, tagListOrderV, taskSwitcher, cardLayout) | ${same ? 'pass' : 'FAIL'} | |`);
+    const same = back.ok && back.json[0] && canon(back.json[0].prefs) === canon(prefsSnap[who]);
+    rows.push(`| cleanup | preferences of ${who}: ${Object.keys(d.patch).length + d.remove.length} changed key(s) put back by key, row equal to the snapshot | ${same ? 'pass' : 'FAIL'} | ${Object.keys(d.patch).concat(d.remove).join(', ')} |`);
     same ? pass++ : fail++;
   }
   // tags round: Maksym's own tag lists back to their sort before the run (a list move writes tag_lists.sort for own lists)
@@ -734,10 +745,9 @@ async function gLists() {
   const G = 'lists', T = await maksymPage(), errs = T.errors.length, made = [];
   const mk = async n => { const l = await mkList(MK, `${RUN} ${n}`, true); made.push(l); return l; };
   // the person's own panels decide what fits on a row, so the group runs on the default bar and puts theirs back
-  const prefsAt = 'preferences?profile_id=eq.' + MK.uid + '&app=eq.tasksdashboard';
   const prefsSnap = ((await MK.rest('GET', 'preferences?select=prefs&profile_id=eq.' + MK.uid + '&app=eq.tasksdashboard')).json || [])[0]?.prefs;
   try {
-    if (prefsSnap) { await MK.rest('PATCH', prefsAt, { prefs: { ...prefsSnap, listBar: null, list: 'all' } }); await T.reload(); await T.ready(); }
+    if (prefsSnap) { await mergeKeys(MK, { listBar: null, list: 'all' }); await T.reload(); await T.ready(); }
     await T.size(1440, 900); await sleep(300);
     const [la, lb, lc, ld] = [await mk('pa'), await mk('pb'), await mk('pc'), await mk('pd')];
     const i1 = await mkItem('task one', { list_id: la.id }), i2 = await mkItem('task two', { list_id: la.id });
@@ -992,7 +1002,7 @@ async function gLists() {
     await closeDialogs(T).catch(() => {});
     for (const l of made) if (testLists.some(x => x.id === l.id)) { const r = await dropTestList(l); check(G, 'test list deleted: ' + l.name, r.ok, r.err && r.err.message); }
     await sleep(2400); // the page's own debounced save lands before the person's bar goes back
-    if (prefsSnap) { const back = await MK.rest('PATCH', prefsAt, { prefs: prefsSnap }); check(G, 'the person\'s list panels put back', back.ok); }
+    if (prefsSnap) { const back = await mergeKeys(MK, { listBar: prefsSnap.listBar === undefined ? null : prefsSnap.listBar, list: prefsSnap.list === undefined ? 'all' : prefsSnap.list }); check(G, 'the person\'s list panels put back (listBar and list only)', back.ok); }
     await T.reload().catch(() => {}); await T.ready().catch(() => {});
   }
 }
@@ -1035,7 +1045,7 @@ async function gUi() {
     const c0 = who === 'maksym' ? MK : AN;
     const readPrefs = async () => { const r = await c0.rest('GET', 'preferences?select=prefs&profile_id=eq.' + c0.uid + '&app=eq.tasksdashboard'); return r.ok && r.json.length ? r.json[0].prefs : null; };
     const p0 = await readPrefs();
-    if (p0) await c0.rest('POST', 'preferences?on_conflict=profile_id,app', core.rowFromPrefs(c0.uid, Object.assign({}, p0, { welcomeSeen: true, welcomeVersion: 2, view: 'matrix' })), { Prefer: 'resolution=merge-duplicates,return=minimal' });
+    if (p0) await mergeKeys(c0, { welcomeSeen: true, welcomeVersion: 2, view: 'matrix' });
     const P = core.prefsFromRow(p0), S = P.settings; // the person's values
     const WL = `document.getElementById('welcome')`;
     // the card's values as the page reads them, and where its parts sit
@@ -1617,11 +1627,11 @@ async function gCard() {
   check(G, 'Save closes the task (board): on, a failed save (empty title) keeps the task open', await scSave('2030-02-03T10:00', true));
   await closeDialogs(T); await T.reload(); await T.ready(); await pick(T, ST.id);
   check(G, 'Save closes the task (board): on, Save stores the task and closes the window', !(await scSave('2030-02-04T10:00')) && !!(await until(async () => { const x = await item(rich.id); return x && x.due_at && x.due_at.startsWith('2030-02-04'); })));
-  { const p0 = await prefsOf(); await MK.rest('PATCH', 'preferences?profile_id=eq.' + MK.uid + '&app=eq.tasksdashboard', { prefs: Object.assign({}, p0, { saveCloses: false }) }); }
+  await mergeKeys(MK, { saveCloses: false });
   await T.reload(); await T.ready(); await pick(T, ST.id);
   check(G, 'Save closes the task (board): off, Save stores the task and keeps it open', await scSave('2030-02-05T10:00'));
   await closeDialogs(T);
-  { const p0 = await prefsOf(); await MK.rest('PATCH', 'preferences?profile_id=eq.' + MK.uid + '&app=eq.tasksdashboard', { prefs: Object.assign({}, p0, { saveCloses: sc0 }) }); }
+  await mergeKeys(MK, { saveCloses: sc0 });
   await closeDialogs(T); await T.close().catch(() => {});
   // the phone app
   const P = await tab(B, await ctx(B), { width: 375, height: 812 });
@@ -1676,7 +1686,7 @@ async function gCard() {
   await P.reload(); await P.wait('S.ready', 20000);
   await P.ev("openPage('pg-cards'),true"); await P.wait('!!document.querySelector(\'[data-cl="creator"]\')', 8000);
   check(G, 'Card layout (phone): after a reload the page shows the saved value', await P.ev(`document.querySelector('[data-cl="creator"]').checked===${pw}`));
-  { const p0 = await prefsOf(); await MK.rest('PATCH', 'preferences?profile_id=eq.' + MK.uid + '&app=eq.tasksdashboard', { prefs: Object.assign({}, p0, { cardLayout: Object.assign({}, p0.cardLayout, { creator: !!cl0.creator, autoCollapse: cl0.autoCollapse === undefined ? p0.cardLayout.autoCollapse : cl0.autoCollapse }) }) }); }
+  { const p0 = await prefsOf(); await mergeKeys(MK, { cardLayout: Object.assign({}, p0.cardLayout, { creator: !!cl0.creator, autoCollapse: cl0.autoCollapse === undefined ? p0.cardLayout.autoCollapse : cl0.autoCollapse }) }); }
   await P.close().catch(() => {});
 }
 
