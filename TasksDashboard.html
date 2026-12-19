@@ -1644,6 +1644,19 @@ dialog .dec-decl textarea{width:100%;min-height:56px;padding:8px 12px;border:1px
 .dec .cbrow{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s3);font:400 13px var(--font);color:var(--ink)}
 dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--accent)}
 .dec .dec-wd{margin-top:var(--s3);font:400 14px/1.5 var(--font)}
+/* W4-5b: the reason of an agent-made child */
+.lk-chip .lk-why{font:500 11px var(--ui);color:var(--ink3)}
+/* W4-3: the holder chip and line */
+.tb.lease.stale{color:var(--warn-ink)}
+.note.flease.stale{border-left-color:var(--warn-ink)}
+.fcont .fcont-host{font-weight:400;opacity:.8;margin-left:4px}
+/* W4-1: the card contract's block, in the section's own styles */
+.dec-dv h4{margin:var(--s3) 0 0;font:600 13px var(--ui);color:var(--ink2)}
+.dec-dv ol,.dec-dv ul.dv-need,.dec-dv ul.dv-opts{margin:4px 0 0;padding-left:22px;font:400 13px/1.45 var(--font)}
+.dec-dv details p{margin:4px 0 0}
+.dec .dv-by{color:var(--ink3);font-weight:400}
+.dec .dv-warn{display:block;color:var(--warn-ink);font:500 12px/1.4 var(--ui)}
+.dec-dv .dv-why b{color:var(--ink);font-weight:600}
 @media (max-width:700px){
   dialog.lsd{width:100%;max-width:100%;max-height:100%;height:100%;border-radius:0;margin:0}
   .lsd .ls-body{grid-template-columns:1fr}.lsd .ls-nav{display:none}
@@ -1739,6 +1752,9 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     if (status === 401 || code === 'PGRST301' || code === 'PGRST303') return e('auth', 'Session ended. Sign in again.', { refresh: true });
     // 22023 is the sensitive-data screen and also "bad value" (db/010): told apart by the text
     if (code === '22023' && (!msg || /^sensitive data/i.test(msg))) return e('sensitive', msg ? msg.replace(/^sensitive data: /, 'Not saved: this ') + '. Remove it and save again.' : 'Not saved: sensitive data.');
+    // W4-4 (db/053): a card answered meanwhile by someone else; the database names the first answer
+    const am = code === '22023' && msg.match(/^already answered by (.+)$/i);
+    if (am) return e('answered', 'Answered meanwhile by ' + am[1].trim() + '. Your answer was not saved.');
     // round 3: the database's own text first (db/012 says "the default tag list is not archived", which is not an archived list)
     const archived = /tag list is archived/i.test(msg) ? 'This tag list is archived. Restore it first.' : 'This list is archived. Restore it first.';
     if (code === '22023' && !DB_TEXT[msg] && /archived/i.test(msg)) return e('denied', archived);
@@ -1886,6 +1902,14 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     details.decision = Object.assign({}, details.decision, { answer: value, answered_by: who || null, answered_at: nowIso });
     return inPlaceCheck(t) ? { details } : { details, status: 'done' };
   }
+  // W4-4 (db/053, one answer wins): when a save of my answer meets a row someone else answered differently, the sentence to show
+  // instead of a generic clash; null otherwise. names: handle -> display name
+  function answeredMeanwhile(remote, mine, names) {
+    const r = decisionOf(remote), m = mine && isPlain(mine.details) && isPlain(mine.details.decision) ? mine.details.decision : null;
+    if (!r || r.answer === null || !m || (m.answer !== 0 && m.answer !== 1) || m.answer === r.answer) return null;
+    const who = r.answered_by ? (names && names[r.answered_by]) || r.answered_by : 'someone';
+    return 'Answered meanwhile by ' + who + ': ' + (r.answer ? r.label_1 : r.label_0) + '.';
+  }
   // the Done control (Max 2026-11-11): shown on every task, off with a reason when completing by hand would be wrong; '' = may complete.
   // The same rule for the board card's button and the task window's checkbox
   function doneBlock(t, o) {
@@ -1969,6 +1993,20 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     const off = !household && !['inherit', 'guided'].includes(m);
     return { mode: m, off, why: off ? AUTONOMY_HOUSEHOLD : '' };
   });
+  // W4-1b (HomeOS C13): the newest entry of ai.sessions (by at) when it recorded the mode it really ran as (effective, why, host; claim.js
+  // sessionsAfter) and that differs from the mode the task is set to run as (autonomyOf); null otherwise, also for an entry without effective
+  function lastRunMode(t, setMode) {
+    const ss = t && isPlain(t.ai) && Array.isArray(t.ai.sessions) ? t.ai.sessions.filter(isPlain) : [];
+    if (!ss.length) return null;
+    const ms = x => { const v = Date.parse(x.at || ''); return isNaN(v) ? -1 : v; };
+    const last = ss.reduce((a, b) => ms(b) >= ms(a) ? b : a);
+    const eff = typeof last.effective === 'string' ? last.effective.trim() : '';
+    if (!eff || eff === setMode) return null;
+    const why = (Array.isArray(last.why) ? last.why.filter(x => typeof x === 'string').join('; ') : typeof last.why === 'string' ? last.why : '').trim().slice(0, 300);
+    return { mode: eff, name: AUTONOMY_NAME[eff] || eff, why, host: typeof last.host === 'string' ? last.host.slice(0, 80) : '', at: typeof last.at === 'string' ? last.at : '', session: typeof last.name === 'string' ? last.name.slice(0, 120) : '' };
+  }
+  // the line under the Autonomy row: "last run: Mixed · <why> · <host> · <when>" (when: the page's own date and time of at)
+  const lastRunText = (r, when) => !r ? '' : 'last run: ' + [r.name, r.why, r.host, when].filter(Boolean).join(' · ');
   // the neutral hint under a task's choice (2026-11-11, no ceiling): the mode the task runs as and its list's, only when they differ; '' else
   function autonomyHint(choice, inherited, listMode) {
     const lm = AUTONOMY_NAME[listMode] && listMode !== 'inherit' ? listMode : 'guided';
@@ -2045,6 +2083,78 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     const c = delegateCard(md);
     return c && c.questions.length && answerSection(md) ? c : null;
   }
+  // W4-2 (db/052): the plan a household person may approve on the board when no master runs (a fallback). The version of the last
+  // "Plan v<n> ready for approval" line (the same line HomeOS approve.js reads), or null: no such line, a "Changes needed" or an
+  // "## Answer (read …)" below it (a new plan comes first), an approval of that version already in ai.approval, or a closed task.
+  // The database (approve_plan) checks all of it again and computes the hash; this only decides whether the button is shown
+  const PLAN_READY_LINE = /^Plan v(\d+) ready for approval\b.*$/gm;
+  function planReadyOf(t) {
+    if (!t || CLOSED.includes(t.status)) return null;
+    const s = String(t.notes || '').replace(/\r\n?/g, '\n');
+    let last = null;
+    for (const m of s.matchAll(PLAN_READY_LINE)) last = m;
+    if (!last) return null;
+    if (/^(?:Changes needed\b|## Answer \(read )/m.test(s.slice(last.index + last[0].length))) return null;
+    const v = Number(last[1]), a = isPlain(t.ai) && isPlain(t.ai.approval) ? t.ai.approval : null;
+    return a && Number(a.plan_version) === v ? null : v;
+  }
+  // HomeOS wave 5 #14: one Decision section. When a card asks questions and its plan waits for approval, the approval is one more question
+  // there (last, unnumbered), sent with the other answers by the one Send answer: Approve runs approve_plan first; Changes needed (or an
+  // own answer, the change wanted) adds the line "Changes needed[: text]" under ## Your answer, the line approve.js and planReadyOf read
+  const planQuestion = v => ({ q: 'Approve plan v' + v + '?', options: ['Approve plan v' + v, 'Changes needed'], more: [], recIndex: -1, ownLetter: 'C', plan: v });
+  // the answer to it: { approve: true } or { line: 'Changes needed…' }; null = not answered
+  function planAnswer(q, a) {
+    const s = String(a || '').replace(/\s+/g, ' ').trim();
+    if (!q || !s) return null;
+    if (s === q.options[0]) return { approve: true };
+    return { line: s === q.options[1] ? 'Changes needed' : 'Changes needed: ' + s.replace(/^changes needed:?\s*/i, '') };
+  }
+  const PLAN_APPROVE_HINT = 'No master has approved it yet. Approving here adds "Approved by <you> · plan v<n>" and the record a Do session checks. Read the plan in the description first.';
+  // the text under the button when approve_plan refuses (restError's { code, message })
+  function approvePlanError(err) {
+    const e = err || {}, code = String(e.code || ''), msg = String(e.message || '');
+    if (e.kind === 'network') return 'Offline: approve the plan when you are back online. Nothing was sent.';
+    if (code === 'PT409' || code === '40001') return 'The task changed meanwhile: close it, open it again and read the plan again.';
+    if (code === '42501') return 'Only a household person who may edit this list approves a plan here.';
+    if (code === '22023' && msg) return msg.charAt(0).toUpperCase() + msg.slice(1) + '.';
+    return 'Not approved: ' + (msg || 'try again');
+  }
+  // W4-1 (HomeOS card contract C9, C10; claim.js contractOf): the decision block of a card the harness raised with --blocker. Reads only the
+  // named fields of ai.delegate: cannot, reason, summary, facts, tried [{ step, tried, outcome, error, at, host }], stopped, need { who,
+  // account, role }, blocker, options [{ id, label, done_by, effect }], host, at, rule_id, effective_mode, mode_source. null for an older card
+  // (no cannot and no blocker): the window then shows what it parses from the card text (delegateCard), as before. An option done by the person
+  // carries a warning: their own hands are meant only for access (their own sign-in or account), escalation.js checkDelegate
+  const DV_BLOCKER = { policy: 'a rule reserves this for a person', access: 'an account or permission the harness does not have', info: 'a fact only a person knows', classifier: 'the escalation classifier refused the step' };
+  const DV_NEED = [['who', 'Who'], ['account', 'Account or organisation'], ['role', 'Role or permission']];
+  function delegateView(t) {
+    const d = t && isPlain(t.ai) && isPlain(t.ai.delegate) ? t.ai.delegate : null;
+    const str = (x, n) => typeof x === 'string' ? x.trim().slice(0, n || 1000) : '';
+    const arr = x => Array.isArray(x) ? x : [];
+    if (!d || !(str(d.cannot) || str(d.blocker))) return null;
+    const blocker = Object.prototype.hasOwnProperty.call(DV_BLOCKER, d.blocker) ? d.blocker : '';
+    const warnOf = o => o.done_by !== 'person' ? '' : blocker === 'access' ? 'Needs your own hands: your own sign-in or account.'
+      : 'Needs your own hands, but the blocker is ' + (blocker || 'not set') + ': a person\'s hands are meant only for access. Ask the harness to do it.';
+    return {
+      cannot: str(d.cannot, 300).replace(/^cannot[:\s]+/i, '').replace(/^./, c => c.toUpperCase()), reason: str(d.reason), summary: str(d.summary, 600),
+      facts: arr(d.facts).map(x => typeof x === 'string' ? x.trim() : isPlain(x) ? str(x.text || x.fact) : '').filter(Boolean).slice(0, 30),
+      tried: arr(d.tried).filter(isPlain).slice(-10).map(e => ({ step: str(e.step, 300), tried: str(e.tried, 300), outcome: str(e.outcome, 300), error: str(e.error, 300), at: str(e.at, 40), host: str(e.host, 80) })),
+      stopped: str(d.stopped, 600),
+      need: isPlain(d.need) ? DV_NEED.filter(([k]) => str(d.need[k])).map(([k, label]) => ({ label, text: str(d.need[k], 300) })) : [],
+      blocker, blockerWord: blocker ? DV_BLOCKER[blocker] : '',
+      options: arr(d.options).filter(o => isPlain(o) && str(o.label)).map(o => ({ id: str(o.id, 8), label: str(o.label, 400), doneBy: ['harness', 'board', 'person'].includes(o.done_by) ? o.done_by : '', effect: str(o.effect, 300), warn: warnOf(o) })),
+      host: str(d.host, 80), at: str(d.at, 40),
+      why: { rule: str(d.rule_id, 80), mode: str(d.effective_mode, 20), source: str(d.mode_source, 80) }
+    };
+  }
+  // the contract option behind an answer chip of the card text: the same letter (A) …), else the same label; null when none
+  function dvOptionFor(dv, label) {
+    if (!dv || !label) return null;
+    const head = s => (String(s).match(/^([A-Z])[).:]\s/) || [])[1] || '';
+    const h = head(label);
+    return dv.options.find(o => (h && (o.id === h || head(o.label) === h)) || o.label === label) || null;
+  }
+  // one numbered line of the tried list: "<step>: <tried> -> <outcome> (<error>)", as the harness journal writes it (journal.js triedLine)
+  const dvTriedLine = e => (e.step ? e.step + ': ' : '') + (e.tried || '') + (e.outcome ? ' → ' + e.outcome : '') + (e.error ? ' (' + e.error + ')' : '');
   // the hint beside Accept: every question needs an answer first
   const decisionHint = (n, complete) => !n ? '' : complete ? 'Ready to send.' : n > 1 ? 'Answer every question to accept.' : 'Pick an answer to accept.';
   // the overall monthly cap under a list's budget (budget_status rows; db/033 keeps a list cap at or below it); '' when none is set
@@ -2092,8 +2202,8 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     const held = [], keep = h => { held.push(h); return '\u0000' + (held.length - 1) + '\u0000'; };
     return escHtml(String(s || '').replace(/\u0000/g, ''))
       .replace(/`([^`\n]+)`/g, (m, c) => keep('<code>' + c + '</code>'))
-      .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => /^https?:\/\//i.test(url) && !/&(?:quot|#39|lt|gt);/.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener">') + text.replace(/https?:\/\//gi, keep) + keep('</a>') : m)
-      .replace(/(?<![\w\u0000]|\]\()https?:\/\/(?:(?!&(?:quot|#39|lt|gt);)[^\s\u0000])+/gi, m => { const url = bareUrl(m); return url ? keep('<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>') + m.slice(url.length) : m; })
+      .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => /^https?:\/\//i.test(url) && !/&(?:quot|#39|lt|gt);/.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">') + text.replace(/https?:\/\//gi, keep) + keep('</a>') : m)
+      .replace(/(?<![\w\u0000]|\]\()https?:\/\/(?:(?!&(?:quot|#39|lt|gt);)[^\s\u0000])+/gi, m => { const url = bareUrl(m); return url ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>') + m.slice(url.length) : m; })
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(?!\s)(.+?)\*/g, '<em>$1</em>')
       .replace(/\u0000(\d+)\u0000/g, (m, i) => held[Number(i)]);
   }
@@ -2215,13 +2325,52 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   // read only (card contract 7): closed, or in an archived list
   const readOnlyTask = (t, listArchived) => !!t && (CLOSED.includes(t.status) || !!listArchived);
   const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, CONTINUE_REF = /^[a-z0-9_-]{1,64}#[0-9]{1,7}$/;
+  // W4-3 (HomeOS W1-10, claim.js leaseState): who holds a task. ai.lease { holder, until, host, beat_at, claimed_at } as the harness writes it;
+  // a released lease is deleted. Stale once "until" plus the 5 minutes' grace another device's lease gets is past (the session is gone without
+  // a release). null: no lease, or a closed task. nowMs is a parameter (no clock in the core)
+  const LEASE_GRACE_MS = 5 * 60000;
+  function leaseView(t, nowMs) {
+    const l = t && isPlain(t.ai) && isPlain(t.ai.lease) ? t.ai.lease : null;
+    if (!l || typeof l.holder !== 'string' || !l.holder.trim() || CLOSED.includes(t.status)) return null;
+    const until = Date.parse(l.until || '');
+    if (isNaN(until)) return null;
+    const beat = Date.parse(l.beat_at || l.claimed_at || '');
+    const ageMin = isNaN(beat) ? null : Math.max(0, Math.floor((nowMs - beat) / 60000));
+    const holder = l.holder.trim().slice(0, 120), host = typeof l.host === 'string' ? l.host.trim().slice(0, 80) : '';
+    const stale = nowMs > until + LEASE_GRACE_MS;
+    const age = ageMin === null ? '' : ageMin < 1 ? 'beat just now' : ageMin < 120 ? 'beat ' + ageMin + ' min ago' : 'beat ' + Math.floor(ageMin / 60) + ' h ago';
+    return { holder, host, until: l.until, ageMin, stale, person: l.held_by_person === true,
+      chip: (stale ? 'stale · ' : '') + holder + (host ? ' · ' + host : ''),
+      line: (stale ? 'Stale: ' : 'Held by ') + holder + (host ? ' on ' + host : '') + (age ? ' · ' + age : '') + (stale ? ' · its lease ran out; the next scan frees it' : '') };
+  }
+  // W4-5b (HomeOS W2-12, C17; children.js, fault.js): where an agent-made task came from, ai.origin { child, parent_gid, reason, key, by | session,
+  // plan_version }. line: "made by <session> · reason <reason> · from plan v<n> of #<parent gid>" (the plan part only when recorded); null for a
+  // task a person made (no origin)
+  function originOf(t) {
+    const o = t && isPlain(t.ai) && isPlain(t.ai.origin) ? t.ai.origin : null;
+    if (!o) return null;
+    const str = (x, n) => typeof x === 'string' ? x.trim().slice(0, n) : '';
+    const gid = /^\d{1,9}$/.test(String(o.parent_gid === undefined || o.parent_gid === null ? '' : o.parent_gid)) ? String(o.parent_gid) : '';
+    const reason = str(o.reason, 40), by = str(o.by, 120) || str(o.session, 120);
+    if (!gid && !reason) return null;
+    const pv = Number.isInteger(o.plan_version) && o.plan_version > 0 ? o.plan_version : null;
+    return { child: o.child === true, parentGid: gid, reason, by, planVersion: pv,
+      line: 'made by ' + (by || 'an agent') + (reason ? ' · reason ' + reason : '') + (pv ? ' · from plan v' + pv + (gid ? ' of #' + gid : '') : gid ? ' · from #' + gid : '') };
+  }
+  // the question before a person's move, completion or cancel of a held task ('' when nobody holds it, or the lease is stale)
+  function leaseWarn(t, nowMs, verb) {
+    const v = leaseView(t, nowMs);
+    return !v || v.stale ? '' : 'An agent' + (v.host ? ' on ' + v.host : '') + ' holds this task (' + v.holder + '): ' + (verb || 'move it') + ' anyway?';
+  }
   // Continue in Claude (card contract 8-10): the latest do session, else the latest plan; null when there is none or its id or ref is not clean
   function continueLink(t, slug) {
     const all = t && isPlain(t.ai) && Array.isArray(t.ai.sessions) ? t.ai.sessions.filter(isPlain) : [];
     const pick = role => { const r = all.filter(s => s.role === role); return r.length ? r[r.length - 1] : null; };
     const s = pick('do') || pick('plan'), ref = String(slug || '') + '#' + (t ? t.num : '');
     if (!s || !SESSION_ID.test(String(s.session_id || '')) || !CONTINUE_REF.test(ref)) return null;
-    return { sid: s.session_id, href: 'homeos-claude://continue?sid=' + s.session_id + '&ref=' + encodeURIComponent(ref), command: 'claude --resume ' + s.session_id + ' --fork-session' };
+    // W4-3: the device the session ran on; its transcript is only there (the handler refuses on another PC)
+    const host = typeof s.host === 'string' ? s.host.trim().slice(0, 80) : '';
+    return { sid: s.session_id, href: 'homeos-claude://continue?sid=' + s.session_id + '&ref=' + encodeURIComponent(ref), command: 'claude --resume ' + s.session_id + ' --fork-session', host, ranOn: host ? 'ran on ' + host : '' };
   }
   // Continue in Claude never clicks silently (homeos-tasks#208): the on-page message for a click that opened nothing
   // ('no-handler': the window kept focus, so no protocol handler launched) or a task with no session ('no-session').
@@ -2682,6 +2831,26 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     return (ids || []).slice();
   }
   const rowFromPrefs = (profileId, prefs) => ({ profile_id: profileId, app: 'tasksdashboard', prefs: Object.assign(clone(prefs), { version: 2 }) });
+  // writes merge by key (db/054 merge_preferences, HomeOS wave 5 #4): only the top-level keys that differ from what this client last
+  // wrote or read go out; a key this version does not know (written by a newer client) is never sent, so it is never dropped.
+  // base null = nothing known yet: every key of next goes out (still a merge, the row's other keys stay)
+  const PREFS_APP = 'tasksdashboard';
+  const canonJson = v => JSON.stringify(v, (k, x) => isObj(x) ? Object.fromEntries(Object.keys(x).sort().map(y => [y, x[y]])) : x);
+  function prefsDiff(base, next) {
+    const n = isObj(next) ? next : {}, b = isObj(base) ? base : null, patch = {}, remove = [];
+    Object.keys(n).forEach(k => { if (n[k] === undefined) return; if (!b || canonJson(b[k]) !== canonJson(n[k])) patch[k] = clone(n[k]); });
+    if (b) Object.keys(b).forEach(k => { if (!(k in n) || n[k] === undefined) remove.push(k); });
+    return { patch, remove, empty: !Object.keys(patch).length && !remove.length };
+  }
+  // what the database does with a merge (and the fallback before db/054: read, merge here, write the merged row): (row - remove) || patch
+  function mergePrefs(row, patch, remove) {
+    const out = isObj(row) ? clone(row) : {};
+    (remove || []).forEach(k => { delete out[k]; });
+    Object.keys(patch || {}).forEach(k => { out[k] = clone(patch[k]); });
+    return out;
+  }
+  // a database without db/054: PostgREST answers PGRST202 (no such function) or 404
+  const noMergeRpc = r => !!r && !r.ok && (r.status === 404 || (r.err && r.err.code === 'PGRST202'));
 
   // display quadrant for an item without one (CLI without --q, other projects); never written back
   function deriveQuadrant(t, settings, now) {
@@ -3741,7 +3910,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
@@ -4328,6 +4497,9 @@ async function loadAll() {
   render();
   // the axes clamp to the window on the first render, so "unchanged" is measured after it
   lastWritten = prefsExists && !mig ? prefsText() : null;
+  // the base of the next key diff: what the row holds as this version reads it (a migration's keys and a missing row go out)
+  prefsBase = prefsExists ? JSON.parse(prefsText()) : null;
+  if (prefsBase && mig) Object.keys(mig).forEach(k => { delete prefsBase[k]; });
   if (!prefsExists || mig) savePrefsSoon();
   startPolling();
   flushAll();
@@ -4481,7 +4653,9 @@ async function conflict(t, e, sending) {
     return { ok: true };
   }
   const draft = { title: t.title, notes: t.notes };
+  const answeredBy = clash.includes('details') ? C.answeredMeanwhile(remote, t, HANDLE_NAMES) : null;   // W4-4: before applyRow takes their row
   applyRow(t, row, e.fields);
+  if (answeredBy) { toast(answeredBy); return { ok: true }; }
   const names = { title: 'title', notes: 'description', tags: 'tags', qStored: 'quadrant', pin: 'urgency', deadline: 'end', status: 'status', sortKey: 'order', list: 'list', deleted: 'deleted', start: 'start', details: 'decision' };
   const what = clash.map(f => names[f] || f).join(', ');
   if (e.origin === 'dialog') openTask(t.id, null, { draft, notice: 'Changed by someone else while you edited: ' + what + '. Their version is saved; your text is below. Save again to replace it.' });
@@ -4568,7 +4742,7 @@ async function poll(meta) {
 }
 
 // ---- preferences v2: one row per person (preferences, app tasksdashboard), upserted 1 s after a change when they differ ----
-let themePref = 'auto', lastWritten = null, prefsTimer = 0;
+let themePref = 'auto', lastWritten = null, prefsBase = null, prefsTimer = 0;
 let cardLayout = C.readCardLayout(null), welcomeSeen = false, welcomeVersion = 0; // round 3: Card layout and the first-login welcome
 let saveCloses = false; // Save closes the open task (prefs.saveCloses, Card layout Options)
 let taskSwitcher = 'standard'; // how the task window moves between tasks (Card layout; the deck reads it when it opens)
@@ -4616,9 +4790,20 @@ async function writePrefs() {
   if (!me || !session || boot.gate) return;
   const text = prefsText();
   if (text === lastWritten) return;
-  const r = await rest('POST', 'preferences?on_conflict=profile_id,app', C.rowFromPrefs(me.id, collectPrefs()), { Prefer: 'resolution=merge-duplicates,return=minimal' });
-  if (r.ok) { lastWritten = text; prefsExists = true; }
+  const next = JSON.parse(text), d = C.prefsDiff(prefsBase, next);
+  const r = d.empty ? { ok: true } : await mergePrefsRow(C.PREFS_APP, Object.assign(d.patch, { version: 2 }), d.remove);
+  if (r.ok) { lastWritten = text; prefsBase = next; prefsExists = true; }
   else if (!r.err.retry && r.status !== 401) toast('Preferences not saved: ' + r.err.message);
+}
+// db/054 merge_preferences: the row keeps every key this write does not name (other versions', other devices'); before db/054 the
+// row is read, merged here and written whole (still no key dropped, but two writers at the same moment can race)
+async function mergePrefsRow(app, patch, remove) {
+  const r = await rest('POST', 'rpc/merge_preferences', { p_app: app, p_patch: patch, p_remove: remove || [] });
+  if (!C.noMergeRpc(r)) return r;
+  const cur = await rest('GET', 'preferences?select=prefs&profile_id=eq.' + me.id + '&app=eq.' + app);
+  if (!cur.ok) return cur;
+  const row = C.mergePrefs(cur.json.length ? cur.json[0].prefs : {}, patch, remove);
+  return rest('POST', 'preferences?on_conflict=profile_id,app', { profile_id: me.id, app, prefs: row }, { Prefer: 'resolution=merge-duplicates,return=minimal' });
 }
 
 // ---- gates: config, loading, the sign-in form, unreachable (Retry), a login without a profile ----
@@ -4672,7 +4857,9 @@ function cardHtml(t, q, g) {
   const lx = RLX, wt = L.waiting && lx ? C.waitingFor(t, lx.ix, lx.by) : [], pg = L.progress && lx ? C.subtaskProgress(t, lx.ix, lx.by) : null;
   const linkBadges = (wt.length ? '<span class="tb wt" title="Waiting for ' + esc(wt.map(x => ref(x) + ' ' + plain(x.title)).join(', ')) + '"><span class="wl">Waiting for&nbsp;</span><span class="ws" aria-hidden="true">Wait&nbsp;</span>' + wt.length + '</span>' : '') +
     (pg ? '<span class="tb pg" title="' + pg.done + ' of ' + pg.total + ' subtasks done">' + pg.done + '/' + pg.total + '<i style="--p:' + Math.round(100 * pg.done / pg.total) + '%"></i></span>' : '');
-  const badges = '<span class="tbs">' + linkBadges + (lowConf(t) ? '<span class="tb ai" title="Added by an assistant with low confidence' + (t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : '') + '; check it">check</span>' : '') +
+  const lv = C.leaseView(t, Date.now());   // W4-3: the holder chip
+  const ogc = g && g.depth ? C.originOf(t) : null;   // W4-5b: an agent-made child drawn under its parent carries its reason
+  const badges = '<span class="tbs">' + linkBadges + (lv ? '<span class="tb lease' + (lv.stale ? ' stale' : '') + '" title="' + esc(lv.line) + '">' + esc(lv.chip) + '</span>' : '') + (ogc && ogc.reason ? '<span class="tb why" title="' + esc(ogc.line) + '">' + esc(ogc.reason) + '</span>' : '') + (lowConf(t) ? '<span class="tb ai" title="Added by an assistant with low confidence' + (t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : '') + '; check it">check</span>' : '') +
     (C.awaitingCheck(t) ? '<span class="tb check">waits for your check</span>' : C.awaitingDeploy(t) ? '<span class="tb check">waits for its deploy</span>' : t.status !== 'open' && !C.CLOSED.includes(t.status) ? '<span class="tb">' + esc(t.status.replace('_', ' ')) + '</span>' : '') +
     (t.category !== 'task' && C.showSource(L, st.list !== 'all') ? '<span class="tb">' + esc(CATS[t.category] ? CATS[t.category].name : t.category) + '</span>' : '') + '</span>';
   const num = L.number ? '<button class="ref" data-copy="' + t.id + '" aria-label="Copy number ' + ref(t) + '">' + ref(t) + '</button>' : '<span></span>';
@@ -4688,7 +4875,7 @@ function cardHtml(t, q, g) {
   if (!expanded) {
     const sub = C.LAYOUT_ZONES.flatMap(k => Z[k]).filter(b => !off.has(b)).map(b => (b === 'facts' ? facts.map(x => '<span>' + esc(x) + '</span>').join('') : '') +
       (b === 'facts' || /^tl:/.test(b) ? tagsOf(b).map(x => '<span class="tagtxt">' + esc(LABEL[x]) + '</span>').join('') : '')).join('');
-    return open + num + '<span class="t">' + mdInline(t.title) + '</span>' + badges + meta + arrow + done + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>';
+    return open + num + '<span class="t">' + C.renderInline(t.title) + '</span>' + badges + meta + arrow + done + (sub ? '<div class="sub">' + sub + '</div>' : '') + '</div>';
   }
   // no "urgent (manual)" badge (Maksym, 2026-10-29: not needed). The pin (urgent_pin) is still set by a drag across the urgency
   // line and still counts for a task without a stored quadrant (deriveQuadrant); the empty cell keeps the card's grid
@@ -4702,7 +4889,7 @@ function cardHtml(t, q, g) {
     : tagsOf(b).length ? '<div class="tags" data-tl="' + esc(b.slice(3)) + '">' + tagsOf(b).map(x => '<span class="tagtxt">' + esc(LABEL[x]) + '</span>').join('') + '</div>' : '';
   const zone = k => Z[k].map(blk).join('');
   const top = zone('top'), body = zone('main'), bot = zone('bottom');
-  return open + (top ? '<div class="details cz-top">' + top + '</div>' : '') + num + '<span class="t">' + mdInline(t.title) + '</span>' + badges + pin + meta + arrow + done +
+  return open + (top ? '<div class="details cz-top">' + top + '</div>' : '') + num + '<span class="t">' + C.renderInline(t.title) + '</span>' + badges + pin + meta + arrow + done +
     (body ? '<div class="details">' + body + '</div>' : '') + (bot ? '<div class="details cz-bot">' + bot + '</div>' : '') + '</div>';
 }
 // the faded parent of children whose parent is in another quadrant (not a card: no drag, not counted); it opens the parent
@@ -5112,8 +5299,10 @@ function placeIn(t, q, targetId, before) {
   return C.sortBetween(prev ? prev.sortKey : null, next ? next.sortKey : null);
 }
 const topKey = (list, q) => { const keys = all().filter(x => !x.doneAt && x.list === list && x.q === q && x.sortKey !== null).map(x => x.sortKey); return keys.length ? C.sortBetween(null, Math.min(...keys)) : 0; };
-function moveTask(id, q, targetId, before) {
+function moveTask(id, q, targetId, before, force) {
   const t = find(id); if (!t || !canDo('edit', t)) return;
+  const held = !force && q !== t.q && C.leaseWarn(t, Date.now(), 'move it');   // W4-3: a held task asks first (a reorder in place does not)
+  if (held) return confirmAsk(held, 'Move anyway', () => moveTask(id, q, targetId, before, true));
   const from = t.q;
   if (cardLayout.group && RLX) return moveGrouped(t, q, targetId, before, from);
   const key = placeIn(t, q, targetId, before);
@@ -5404,6 +5593,13 @@ async function saveAutonomy(t, mode, expected) {
   toast(now ? 'Autonomy not saved: someone set it to ' + C.AUTONOMY_NAME[now] + ' meanwhile.' : 'Autonomy not saved: ' + r.err.message);
   return false;
 }
+// W4-2 (db/052): rpc/approve_plan with the version the window showed; the database cuts the plan, hashes it and writes the line and
+// ai.approval { by: person:<id>, source: board }. The changed row comes back through the poll
+async function approvePlan(t) {
+  const r = await rest('POST', 'rpc/approve_plan', { p_id: t.id, p_version: t.version });
+  if (r.ok) { toast('Plan approved: ' + plain(t.title) + ' · a Do session may start it'); await poll(); return { ok: true }; }
+  return { ok: false, text: C.approvePlanError(r.err) };
+}
 function openTask(id, quad, opts) {
   const o = opts || {}, dr = o.draft || {};
   const t = id ? find(id) : null;
@@ -5486,7 +5682,7 @@ function openTask(id, quad, opts) {
   const autoShown = t ? C.itemModeOf(t) : 'inherit';
   const autoHtml = !autoOn ? '' : '<div class="fauto" role="group" aria-labelledby="fau-l"><div class="row"><label id="fau-l" for="fau">Autonomy<select id="fau" aria-describedby="fau-w">' +
     C.autonomyChoices(!!me.is_household, true, autoShown).map(c => '<option value="' + c.mode + '"' + (c.mode === autoShown ? ' selected' : '') + (c.off ? ' disabled' : '') + '>' + C.AUTONOMY_NAME[c.mode] + (c.off && !c.legacy ? ' (household only)' : '') + '</option>').join('') +
-    '</select></label><button type="button" class="linkbtn" id="fau-reset" hidden>Reset to inherit</button></div><p class="note" id="fau-w" hidden></p></div>';
+    '</select></label><button type="button" class="linkbtn" id="fau-reset" hidden>Reset to inherit</button></div><p class="note" id="fau-w" hidden></p><p class="help" id="fau-last" hidden></p></div>';
   // harness configurations T16: one Decision section. A Delegate card (C.delegateCard: questions, options, class, facts) is answered here:
   // the answers go under ## Your answer (C.setAnswer, every other byte kept; settle.js reads them as before) and, on a card with two
   // answers (details.decision), Accept or Decline also answers it as the buttons always did. A check card keeps its answer box
@@ -5494,7 +5690,20 @@ function openTask(id, quad, opts) {
   const ansOpen = t ? C.answerSection(notesBase) : null;
   const dqOn = !!dqCard && !!C.delegateQuestions(t, notesBase);
   const isCheck = !!dec && C.decisionKind(t) === 'check';
-  const decHtml = dec || dqOn ? '<section class="dec fdec" id="fdx" aria-labelledby="fdx-h"></section>' : '';
+  const dv = t && !o.preview ? C.delegateView(t) : null;   // W4-1: the card contract's block (ai.delegate), null on an older card
+  const decHtml = dec || dqOn || dv ? '<section class="dec fdec" id="fdx" aria-labelledby="fdx-h"></section>' : '';
+  // W4-3: who holds the task, on which device, the heartbeat's age; stale when the lease ran out
+  const lvw = t && !o.preview ? C.leaseView(t, Date.now()) : null;
+  // W4-5b: where an agent-made task came from (C.originOf)
+  const ogw = t && !o.preview ? C.originOf(t) : null;
+  const originHtml = ogw ? '<p class="note forigin" role="note">' + esc(ogw.line.charAt(0).toUpperCase() + ogw.line.slice(1)) + '</p>' : '';
+  const leaseHtml = lvw ? '<p class="note flease' + (lvw.stale ? ' stale' : '') + '" role="note">' + esc(lvw.line) + '</p>' : '';
+  // W4-2 (db/052): Approve plan for a household person who may edit the task, a fallback when no master runs (C.planReadyOf)
+  const planV = t && !o.preview ? C.planReadyOf(t) : null;
+  // wave 5 #14: on a card that asks questions the approval is a question of the Decision section (planQ below); this block only without one
+  const planQ = planV && editable && me && me.is_household && dqOn && !(dec ? dec.answer !== null : !!(ansOpen && ansOpen.text)) ? C.planQuestion(planV) : null;
+  const planHtml = planV && editable && me && me.is_household && !planQ ? '<section class="dec fdec" id="fpa" aria-labelledby="fpa-h"><div class="dec-h"><h3 id="fpa-h">Plan v' + planV + ' ready</h3><span class="dbadge wait">Waiting for approval</span></div>' +
+    '<div class="dec-b"><p class="help">' + esc(C.PLAN_APPROVE_HINT) + '</p><p class="help" id="fpa-s" role="status" hidden></p><div class="dec-actions"><span class="hint"></span><button type="button" class="dec-yes" id="fpa-go">Approve plan v' + planV + '</button></div></div></section>' : '';
   // the quadrant (2026-11-07, Anastasiia): four buttons under the title, the current one pressed. A pick is an unsaved change; Save
   // applies it as a drag does (C.quadPick: stored quadrant, pin; on top of the new quadrant), in the window's one write. A new task
   // starts in the quadrant whose + was clicked
@@ -5543,7 +5752,7 @@ function openTask(id, quad, opts) {
       // Find a tag (round 3): its own block; it filters every tag list block wherever they stand
       case 'tagsearch': return tlAny ? '<div class="tagsrch"><input id="tg-q" class="tg-q" type="text" role="searchbox" placeholder="Find a tag" aria-label="Find a tag" autocomplete="off" spellcheck="false" maxlength="40"></div>' : '';
       case 'autonomy': return autoHtml;
-      case 'decision': return decHtml;
+      case 'decision': return originHtml + leaseHtml + decHtml + planHtml;
       case 'format': return '<div class="fbar has-q">' + fmtHtml + quadHtml + whoHtml + '</div>';
       case 'description': return '<div class="flabel-row"><div class="flabel" id="fn-l">Description</div></div>' + readHtml +
         '<textarea class="rt fraw" id="fn" rows="3" aria-labelledby="fn-l"' + (readFirst ? ' hidden' : '') + (editable ? '' : ' readonly') + '>' + esc(notesBase) + '</textarea>';
@@ -5858,6 +6067,7 @@ function openTask(id, quad, opts) {
     // tags round: chips only (no "Waiting for …" note, no "N subtasks still open" line: the chips say it); an open predecessor's
     // chip is .waiting (amber, the board's Waiting badge colour)
     const chip = (role, x) => { const w = role === 'pred' && !C.CLOSED.includes(x.status); return '<span class="lk-chip lk-' + role + (C.CLOSED.includes(x.status) ? ' closed' : '') + (w ? ' waiting' : '') + '" data-role="' + role + '" title="' + (w ? LK_WAIT_TITLE : ROLE_KIND[role] + ' · ' + esc(label(x.list))) + '"><span class="lk-g" aria-hidden="true">' + ROLE_GLYPH[role] + '</span><span class="sr">' + ROLE_KIND[role] + (w ? ', not done yet' : '') + ': </span><span class="k">' + esc(ref(x)) + '</span> ' + esc(plain(x.title)) +
+      (() => { const og = role === 'child' ? C.originOf(x) : null; return og && og.reason ? ' <span class="lk-why" title="' + esc(og.line) + '">' + esc(og.reason) + '</span>' : ''; })() +   // W4-5b: an agent-made child's reason
       (editable ? '<button type="button" class="lk-x" data-lk-del="' + role + '|' + x.id + '" aria-label="Remove link to ' + esc(plain(x.title)) + '">×</button>' : '') + '</span>'; };
     const chips = C.LINK_ROLES.map(role => ofRole(ix, role).map(id => by[id]).filter(Boolean).map(x => chip(role, x)).join('') +
       pend.filter(p => p.op === 'new' && p.role === role).map(p => '<span class="lk-chip lk-' + role + ' new" data-role="' + role + '"><span class="lk-g" aria-hidden="true">' + ROLE_GLYPH[role] + '</span><span class="sr">' + ROLE_KIND[role] + ': </span><span class="k">new</span> ' + esc(p.title) + '<button type="button" class="lk-x" data-lk-delnew="' + pend.indexOf(p) + '" aria-label="Do not create ' + esc(p.title) + '">×</button></span>').join('')).join('');
@@ -5936,7 +6146,7 @@ function openTask(id, quad, opts) {
     else if (dirty()) { e.preventDefault(); ask('close'); }
   }, sig);
   const fc = dlg.querySelector('#fcancel');
-  if (fc) fc.onclick = () => { deck.dlg.close(); const r = edit(t, x => { x.status = 'cancelled'; }); toast('Cancelled: ' + plain(t.title), undoEdit(t, r)); };
+  if (fc) fc.onclick = () => { const go = () => { deck.dlg.close(); const r = edit(t, x => { x.status = 'cancelled'; }); toast('Cancelled: ' + plain(t.title), undoEdit(t, r)); }; const held = C.leaseWarn(t, Date.now(), 'cancel it'); if (held) confirmAsk(held, 'Cancel anyway', go); else go(); };
   const fdel = dlg.querySelector('#fdel');
   if (fdel) fdel.onclick = () => { deck.dlg.close(); removeTask(t); };
   const fs = dlg.querySelector('#fs');
@@ -5944,7 +6154,9 @@ function openTask(id, quad, opts) {
   let decide = null; // the decision button clicked (1 or 0): Save sends the answer with the other changes, then the next task
   let doneTick = false; // the done checkbox was ticked: Save sends status done with the other changes, then the next task
   const fdone = dlg.querySelector('#fdone');
-  if (fdone && !fdone.disabled) fdone.onchange = () => { if (!fdone.checked || !fs) return; doneTick = true; after = nav.next ? 'next' : null; fs.click(); if (saveBad) { doneTick = false; after = null; fdone.checked = false; } };
+  const doneNow = () => { doneTick = true; after = nav.next ? 'next' : null; fs.click(); if (saveBad) { doneTick = false; after = null; fdone.checked = false; } };
+  // W4-3: a task an agent holds asks first
+  if (fdone && !fdone.disabled) fdone.onchange = () => { if (!fdone.checked || !fs) return; const held = C.leaseWarn(t, Date.now(), 'complete it'); if (!held) return doneNow(); fdone.checked = false; confirmAsk(held, 'Complete anyway', () => { fdone.checked = true; doneNow(); }); };
   dlg.querySelectorAll('[data-dec]').forEach(b => { b.onclick = () => { if (!fs || b.disabled) return; decide = Number(b.dataset.dec); after = nav.next ? 'next' : null; fs.click(); if (saveBad) { decide = null; after = null; } }; }); // an answer moves on to the next task; with none the window stays on this one
   // ---- T14: the Autonomy row ----
   const autoEl = dlg.querySelector('#fau');
@@ -5959,6 +6171,9 @@ function openTask(id, quad, opts) {
     dlg.querySelector('#fau-reset').hidden = v === 'inherit';
     const warn = C.autonomyHint(v, inh, C.listModeOf(LIST[t.list]));
     w.textContent = warn; w.hidden = !warn;
+    // W4-1b: the last run's mode when it differs from the set one (C.lastRunMode)
+    const lr = C.lastRunMode(t, C.autonomyOf(t, ctx).mode), lw = dlg.querySelector('#fau-last'), lms = lr ? Date.parse(lr.at) : NaN;
+    if (lw) { lw.textContent = C.lastRunText(lr, isNaN(lms) ? '' : fmtDay(new Date(lms)) + ' ' + new Date(lms).toTimeString().slice(0, 5)); lw.hidden = !lr; }
   };
   if (autoEl) {
     autoEl.addEventListener('change', drawAuto, sig);
@@ -5975,7 +6190,10 @@ function openTask(id, quad, opts) {
   // ---- T16: the Decision section ----
   const fdx = dlg.querySelector('#fdx');
   const DS = { ans: [], own: [], ownOpen: [], declining: false, reason: '', histAll: false };
-  const qs = dqOn ? dqCard.questions : [];
+  const qs0 = dqOn ? dqCard.questions : [], qs = planQ ? qs0.concat([planQ]) : qs0;
+  // the answers written under ## Your answer: the card's own questions; the plan question adds its line (or approves) instead
+  const answerText = () => { const t0 = C.decisionAnswerText(qs0, qs0.map((x, i) => answerOf(i))), pa = planQ ? C.planAnswer(planQ, answerOf(qs.length - 1)) : null; return pa && pa.line ? (t0 ? t0 + '\n' : '') + pa.line : t0; };
+  const planApproves = () => !!planQ && !!(C.planAnswer(planQ, answerOf(qs.length - 1)) || {}).approve;
   // a question with no options has only the text box, always open (2026-12-18, Maksym: Send answer stayed off on #213 and #215)
   const answerOf = i => DS.ownOpen[i] || !(qs[i].options || []).length ? String(DS.own[i] || '').trim() || C.bareAnswer(qs[i], dec) : DS.ans[i] || C.bareAnswer(qs[i], dec);
   const complete = () => qs.every((x, i) => !!answerOf(i));
@@ -5988,6 +6206,22 @@ function openTask(id, quad, opts) {
       : dec.answer === 1 ? '<span class="dbadge done">' + esc(dec.label_1) + '</span>' : dec.answer === 0 ? '<span class="dbadge decl">' + esc(dec.label_0) + '</span>' : '<span class="dbadge wait">Waiting for you</span>';
     const cls = dqCard && dqCard.cls ? '<span class="dbadge cls" title="Class ' + esc(dqCard.cls) + (dqCard.clsWord ? ': ' + esc(dqCard.clsWord) : '') + '">' + esc(dqCard.cls) + (dqCard.clsWord ? ' · ' + esc(dqCard.clsWord) : '') + '</span>' : '';
     let body = '';
+    if (dv) {
+      // W4-1: Cannot · Reason; What the task is and Facts open; the numbered tried list; what is needed; the options; asked from; why it asked
+      const facts = dv.facts.length ? dv.facts : dqCard ? dqCard.facts : [];
+      const when = ms => isNaN(ms) ? '' : longDay(ms) + ' ' + new Date(ms).toTimeString().slice(0, 5);
+      const why = [dv.why.rule ? 'rule ' + dv.why.rule : '', dv.why.mode ? 'mode ' + (C.AUTONOMY_NAME[dv.why.mode] || dv.why.mode) + (dv.why.source ? ' (from the ' + dv.why.source + ')' : '') : '', dv.blocker ? 'blocker ' + dv.blocker + ': ' + dv.blockerWord : ''].filter(Boolean).join(' · ');
+      body += '<div class="dec-dv">' +
+        (dv.cannot || dv.reason ? '<div class="dec-strip">' + (dv.cannot ? '<span><b>Cannot</b> ' + esc(dv.cannot) + '</span>' : '') + (dv.reason && dv.reason !== dv.cannot ? '<span><b>Reason</b> ' + esc(dv.reason) + '</span>' : '') + '</div>' : '') +
+        (dv.summary ? '<details open><summary>What the task is</summary><p>' + esc(dv.summary) + '</p></details>' : '') +
+        (facts.length ? '<details open><summary>Facts</summary><ul>' + facts.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></details>' : '') +
+        (dv.tried.length ? '<h4 id="dv-tr">Tried</h4><ol class="dv-tried" aria-labelledby="dv-tr">' + dv.tried.map(e => '<li>' + esc(C.dvTriedLine(e)) + '</li>').join('') + '</ol>' : '') +
+        (dv.stopped ? '<p class="help">' + esc(dv.stopped) + '</p>' : '') +
+        (dv.need.length ? '<h4 id="dv-nd">What is needed</h4><ul class="dv-need" aria-labelledby="dv-nd">' + dv.need.map(n => '<li><b>' + esc(n.label) + '</b> ' + esc(n.text) + '</li>').join('') + '</ul>' : '') +
+        (dv.options.length && (answered || !canAnswer || !dqOn) ? '<h4 id="dv-op">Options</h4><ul class="dv-opts" aria-labelledby="dv-op">' + dv.options.map(op => '<li>' + esc(op.label) + (op.doneBy ? ' <span class="dv-by">· done by ' + esc(op.doneBy) + '</span>' : '') + (op.effect ? ' <span class="dv-by">· ' + esc(op.effect) + '</span>' : '') + (op.warn ? '<span class="dv-warn" role="note">⚠ ' + esc(op.warn) + '</span>' : '') + '</li>').join('') + '</ul>' : '') +
+        (dv.host || dv.at ? '<p class="help dv-from">Asked from ' + esc(dv.host || 'an unknown device') + (dv.at ? ' · ' + esc(when(Date.parse(dv.at))) : '') + '</p>' : '') +
+        (why ? '<p class="help dv-why"><b>Why it asked</b> ' + esc(why) + '</p>' : '') + '</div>';
+    }
     if (isCheck) {
       const wd = (notesBase.match(/(?:^|\n)## What was done[^\n]*\n([\s\S]*?)(?=\n## |$)/) || [])[1];
       body += wd && wd.trim() ? '<div class="md dec-wd">' + C.renderMd(wd.trim()) + '</div>' : '';
@@ -5999,15 +6233,15 @@ function openTask(id, quad, opts) {
         dqCard.ifNoAnswer ? '<span><b>If no answer</b> ' + esc(dqCard.ifNoAnswer) + '</span>' : ''].filter(Boolean).join('');
       body += (strip ? '<div class="dec-strip">' + strip + '</div>' : '') + (dqCard.preamble ? '<p class="help">' + esc(dqCard.preamble) + '</p>' : '');
       if (!answered && canAnswer) {
-        body += qs.map((x, i) => '<fieldset class="dq"><legend>' + (qs.length > 1 ? (i + 1) + '. ' : '') + esc(x.q) + '</legend>' + x.more.map(m => '<p class="more">' + esc(m) + '</p>').join('') +
+        body += qs.map((x, i) => '<fieldset class="dq' + (x.plan ? ' dq-plan' : '') + '"><legend>' + (qs0.length > 1 && !x.plan ? (i + 1) + '. ' : '') + esc(x.q) + '</legend>' + x.more.map(m => '<p class="more">' + esc(m) + '</p>').join('') +
           (() => {
             const own = '<div class="own"><label class="sr" for="dqo-' + i + '">Own answer to question ' + (i + 1) + '</label><input id="dqo-' + i + '" data-dqo="' + i + '" value="' + esc(DS.own[i] || '') + '" placeholder="Write your answer" maxlength="500" autocomplete="off"></div>';
             if (!x.options.length) return own;
             // one option per full-width row; the last row is always "<letter>) Own answer", which opens the text box in place
-            return '<div class="chips">' + x.options.map((op, k) => '<label class="chip"><input type="radio" name="dq-' + i + '" value="' + k + '"' + (!DS.ownOpen[i] && DS.ans[i] === op ? ' checked' : '') + '><span>' + esc(op) + (k === x.recIndex ? ' <span class="rec">Recommended</span>' : '') + '</span></label>').join('') +
+            return '<div class="chips">' + x.options.map((op, k) => '<label class="chip"><input type="radio" name="dq-' + i + '" value="' + k + '"' + (!DS.ownOpen[i] && DS.ans[i] === op ? ' checked' : '') + '><span>' + esc(op) + (k === x.recIndex ? ' <span class="rec">Recommended</span>' : '') + (() => { const co = C.dvOptionFor(dv, op); return co ? (co.doneBy ? ' <span class="dv-by">· done by ' + esc(co.doneBy) + '</span>' : '') + (co.warn ? '<span class="dv-warn" role="note">⚠ ' + esc(co.warn) + '</span>' : '') : ''; })() + '</span></label>').join('') +
               '<label class="chip dq-ownrow"><input type="radio" name="dq-' + i + '" value="own"' + (DS.ownOpen[i] ? ' checked' : '') + '><span>' + esc(x.ownLetter || 'Z') + ') Own answer</span></label>' + (DS.ownOpen[i] ? own : '') + '</div>';
           })() + '</fieldset>').join('');
-        if (dqCard.facts.length) body += '<details><summary>Facts</summary><ul>' + dqCard.facts.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></details>';
+        if (dqCard.facts.length && !dv) body += '<details open><summary>Facts</summary><ul>' + dqCard.facts.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></details>';
         if (dec && me && me.is_household && C.decisionKind(t) === 'delegate') body += '<label class="cbrow"><input type="checkbox" id="dq-prec"' + (decPrec ? ' checked' : '') + '> Use as precedent for similar questions</label>';
       } else if (answered) {
         const txt = ansOpen && ansOpen.text ? ansOpen.text : '';
@@ -6040,9 +6274,17 @@ function openTask(id, quad, opts) {
   };
   // an answer: the text under ## Your answer, then Save with it (and, on a card with two answers, the answer as the buttons gave it)
   let sending = false; // true while Send answer / Accept / Decline drives the Save click; a plain Save then runs the same path when every question has an answer
-  const sendDec = value => {
+  const sendDec = async value => {
     if (!fs) return;
-    decAnswer = !dqOn ? null : value === 0 ? C.decisionAnswerText(qs, [], { reason: DS.reason }) : C.decisionAnswerText(qs, qs.map((x, i) => answerOf(i)));
+    // the plan question answered Approve: approve_plan first (it needs the task open and unchanged), then the answers in the one Save
+    if (value === 1 && planApproves()) {
+      if (dirty()) { const h = fdx && fdx.querySelector('#dq-hint'); if (h) h.textContent = 'Save or discard your other changes first: approving changes the task.'; return; }
+      const h = fdx && fdx.querySelector('#dq-hint'); if (h) h.textContent = 'Approving…';
+      const r = await approvePlan(t);
+      if (!r.ok) { if (h) h.textContent = r.text; return; }
+      if (!qs0.length) { deck.dlg.close(); return; }
+    }
+    decAnswer = !dqOn ? null : value === 0 ? C.decisionAnswerText(qs0, [], { reason: DS.reason }) : answerText();
     if (dec) { decide = value; after = nav.next ? 'next' : null; }
     sending = true;
     try { fs.click(); } finally { sending = false; }
@@ -6078,7 +6320,9 @@ function openTask(id, quad, opts) {
     // Save on a Delegate card with questions does what Send answer does once every question has an answer (Send and Save are one operation);
     // with a missing answer nothing partial is written, the other edits are saved and the hint says what is missing
     if (!sending && dqOn && canAnswer && !answered && !DS.declining) {
-      if (complete()) { decAnswer = C.decisionAnswerText(qs, qs.map((x, i) => answerOf(i))); if (dec) { decide = 1; after = nav.next ? 'next' : null; } }
+      // the plan question needs Send answer (it approves first): Save with Approve picked goes the same way
+      if (complete() && planApproves()) { e.preventDefault(); saveBad = true; sendDec(1); return; }
+      if (complete()) { decAnswer = answerText(); if (dec) { decide = 1; after = nav.next ? 'next' : null; } }
       else if (qs.some((x, i) => !!answerOf(i))) {
         const h = fdx && fdx.querySelector('#dq-hint'); if (h) h.textContent = qs.length > 1 ? 'Not sent: answer every question, then press Send answer.' : 'Not sent: pick an answer, then press Send answer.';
         if (!dirty()) { e.preventDefault(); saveBad = true; return; }
@@ -6166,6 +6410,15 @@ function openTask(id, quad, opts) {
   const snap = () => JSON.stringify([autoEl ? autoEl.value : '', htmlToMd(ftEl), notesNow(), dlg.querySelector('#fl').value, dlg.querySelector('#fd').value, dlg.querySelector('#fsd').value, [...chosen].sort(), pend.length, pickQ]);
   const snap0 = snap();
   const dirty = () => editable && snap() !== snap0;
+  // W4-2: Approve plan writes the task through approve_plan; unsaved edits in the window would then conflict, so they come first
+  const fpaGo = dlg.querySelector('#fpa-go');
+  if (fpaGo) fpaGo.addEventListener('click', async () => {
+    const st0 = dlg.querySelector('#fpa-s'); st0.hidden = false;
+    if (dirty()) { st0.textContent = 'Save or discard your changes first: approving changes the task.'; return; }
+    fpaGo.disabled = true; st0.textContent = 'Approving…';
+    const r = await approvePlan(t);
+    if (r.ok) deck.dlg.close(); else { fpaGo.disabled = false; st0.textContent = r.text; }
+  }, sig);
   // kind: prev | next | close | jump (a dot; to = its task)
   const leaveNow = (kind, to) => kind === 'close' ? deck.dlg.close()
     : kind === 'jump' ? deck.swap(() => openTask(to, null), order.indexOf(to) > order.indexOf(t.id) ? 1 : -1, to)
@@ -6240,7 +6493,7 @@ const CONTINUE_TIP = 'Opens a copy of this task\'s session in the Claude app. Ne
 const CONTINUE_WAIT_MS = 1500;
 function continueHtml(t, slug) {
   const c = C.continueLink(t, slug); if (!c) return '';
-  return '<a class="fref fcont" href="' + esc(c.href) + '" data-cmd="' + esc(c.command) + '" title="' + esc(CONTINUE_TIP) + '">Continue in Claude</a>';
+  return '<a class="fref fcont" href="' + esc(c.href) + '" data-cmd="' + esc(c.command) + '" title="' + esc(CONTINUE_TIP + (c.host ? ' This session ran on ' + c.host + ': its transcript is only there.' : '')) + '">Continue in Claude' + (c.ranOn ? ' <span class="fcont-host">· ' + esc(c.ranOn) + '</span>' : '') + '</a>';
 }
 // homeos-tasks#208: a launched handler takes the focus (blur or hidden page); after CONTINUE_WAIT_MS without that, say why on the page
 function continueToast(f) {
@@ -6994,7 +7247,7 @@ function openNewList() {
   // round 3 P1, F1: Enter in the name (or on the check box) is Create; the form's first button is Cancel, which Enter would press
   dlg.querySelector('form').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); go.click(); } });
 }
-// harness configurations T23: New list asks, optionally, what List settings edit: Autonomy (default Mixed), intake defaults and the list
+// harness configurations T23: New list asks, optionally, what List settings edit: Autonomy (default AI Brain, db/044), intake defaults and the list
 // brief (Decisions one per line, each saved with today's date and the person's name; Naming convention; Base project instruction; Concept
 // of work). Household people only (the RPCs refuse anyone else); saved after the list exists, each through its RPC
 function newListMoreHtml() {
@@ -7159,7 +7412,7 @@ async function openListSettings(id, opener) {
     tg: $('#ls-tg').checked, stage: base.stage, cap: $('#ls-cap') ? $('#ls-cap').value.trim() : base.cap,
     brief: Object.assign({ decisions: decs.join('\n') }, ...C.BRIEF_FIELDS.map(x => ({ [x.key]: $('#ls-b-' + x.key).value.trim() }))), dir: $('#ls-dir').value.trim() });
   const dirty = () => JSON.stringify(cur()) !== JSON.stringify(base);
-  const setBy = () => { $('#ls-set-by').textContent = r.autonomy_set_at ? 'Set by ' + personName(r.autonomy_set_by) + ' · ' + longDay(Date.parse(r.autonomy_set_at)) : 'Not set yet: Mixed is the default.'; };
+  const setBy = () => { $('#ls-set-by').textContent = r.autonomy_set_at ? 'Set by ' + personName(r.autonomy_set_by) + ' · ' + longDay(Date.parse(r.autonomy_set_at)) : 'Not set yet: AI Brain is the default.'; };
   const sync = () => {
     const c = cur();
     $('#ls-brain').hidden = c.mode !== 'ai_brain';
@@ -8096,7 +8349,7 @@ function bind() {
   });
   app.querySelectorAll('[data-copy]').forEach(b => b.onclick = e => { e.stopPropagation(); const t = find(b.dataset.copy); const r = refText(t); try { navigator.clipboard.writeText(r); } catch (err) {} toast('Copied ' + r); });
   app.querySelectorAll('[data-expand]').forEach(b => b.onclick = () => { const q = b.dataset.expand; st.expanded = st.expanded === q ? null : q; render(); document.querySelector('[data-expand="' + q + '"]')?.focus(); });
-  app.querySelectorAll('[data-done]').forEach(b => b.onclick = e => { e.stopPropagation(); const t = find(b.dataset.done); const r = edit(t, x => { x.status = 'done'; }); toast('Completed: ' + plain(t.title), undoEdit(t, r)); render(); });
+  app.querySelectorAll('[data-done]').forEach(b => b.onclick = e => { e.stopPropagation(); const t = find(b.dataset.done); const go = () => { const r = edit(t, x => { x.status = 'done'; }); toast('Completed: ' + plain(t.title), undoEdit(t, r)); render(); }; const held = C.leaseWarn(t, Date.now(), 'complete it'); if (held) confirmAsk(held, 'Complete anyway', go); else go(); });
   app.querySelectorAll('[data-add]').forEach(b => b.onclick = () => openTask(null, b.dataset.add));
   // round 4, item 6 (replaces U10): Visuals open again whenever the view changes; folding them lasts until then
   app.querySelectorAll('[data-view]').forEach(b => b.onclick = () => { if (b.dataset.view !== st.view) st.kpiOpen = true; st.view = b.dataset.view; st.expanded = null; render(); document.querySelector('[role=tab][data-view="' + st.view + '"]')?.focus(); });

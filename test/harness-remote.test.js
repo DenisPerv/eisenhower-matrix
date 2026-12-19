@@ -55,11 +55,11 @@ test('limitScopes: the Workload machine scope (mothers at once, db/036) is one c
   assert.equal(R.limitScopes(view, { scope: 'machine', payload: { max_mothers: 2 }, base_hash: null })[0].base_hash, 'm0', 'falls back to the view hash');
 });
 
-test('verdict: Continue in Claude greyed, Copy allowed; silent, controls off, owners of the list, the PC owner for the master and defaults', () => {
+test('verdict: Continue in Claude live (W4-7a), Copy allowed; silent, controls off, owners of the list, the PC owner for the master and defaults', () => {
   const now = Date.parse('2026-11-09T12:00:00Z');
   const dev = { label: 'Laptop', owner_id: 'me', beat_at: new Date(now - 30000).toISOString(), state: 'running', controls: true };
   const ctx = { device: dev, me: 'me', roles: { [L1]: 'owner', [L2]: 'editor' }, sessionList: { 'do-a-1': L1, 'do-b-1': L2 }, limits: { rows: [{ slug: 'a', list_id: L1 }, { slug: 'b', list_id: L2 }] }, now };
-  assert.match(R.verdict(ctx, 'claude', { name: 'do-a-1' }), /needs this computer/);
+  assert.equal(R.verdict(ctx, 'claude', { name: 'do-a-1' }), null, 'W4-7a: Continue in Claude is live on the web');
   assert.equal(R.verdict(ctx, 'copy', { name: 'do-a-1' }), null);
   assert.equal(R.verdict(ctx, 'stop', { name: 'do-a-1', list: 'a' }), null);
   assert.match(R.verdict(ctx, 'stop', { name: 'do-b-1', list: 'b' }), /only the owners of b/);
@@ -79,12 +79,13 @@ test('verdict: Continue in Claude greyed, Copy allowed; silent, controls off, ow
   assert.match(R.verdict({ ...ctx, device: null }, 'stop', { name: 'do-a-1' }), /no PC/);
 });
 
-test('verdict: Copy is allowed on the web (the command is in the published model); Continue in Claude needs this computer', () => {
+test('verdict: Copy is allowed on the web (the command is in the published model); Continue in Claude is live (HomeOS W4-7a)', () => {
   const now = Date.parse('2026-11-09T12:00:00Z');
   const ctx = { device: { label: 'Laptop', owner_id: 'me', beat_at: new Date(now - 30000).toISOString(), state: 'running', controls: true }, me: 'x', roles: {}, sessionList: {}, limits: null, now };
   assert.equal(R.verdict(ctx, 'copy', { name: 'do-a-1' }), null);
   assert.equal(R.verdict({ ...ctx, device: null }, 'copy', { name: 'do-a-1' }), null, 'even with no PC');
-  assert.equal(R.verdict(ctx, 'claude', { name: 'do-a-1' }), 'needs this computer (run the local page)');
+  assert.equal(R.verdict(ctx, 'claude', { name: 'do-a-1' }), null, 'the handler on the PC where it ran opens it');
+  assert.equal(R.verdict({ ...ctx, device: { ...ctx.device, beat_at: null } }, 'claude', { name: 'do-a-1' }), null, 'a silent publisher does not grey it: no command goes through the database');
 });
 
 test('configAnswer (db/041): no waiting state; fresh lists and budgets over the published copy; limits from the own row', () => {
@@ -189,4 +190,59 @@ test('#207 commandArgs: a button press goes to the opened run device only', () =
 test('#207 the browser side no longer reads eis.web.device to pick the default', () => {
   const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'harness', 'harness-remote.js'), 'utf8');
   assert.equal(/ss\.get\(DEV_KEY\)|'eis\.web\.device'\s*[;,]/.test(src), false);
+});
+
+// ---------- HomeOS W3-2: fresh data ----------
+test('W3-2 clockOffset: the database clock minus this browser, taken at the middle of the call; no time gives null', () => {
+  const t = Date.parse('2026-12-18T12:00:00Z');
+  assert.equal(R.clockOffset('2026-12-18T12:05:00Z', t - 200, t + 200), 300000);
+  assert.equal(R.clockOffset(null, 0, 0), null);
+  assert.equal(R.clockOffset('not a time', 0, 0), null);
+});
+
+test('W3-2 a browser clock 5 minutes wrong changes no button: verdict runs on the database time the page passes in', () => {
+  const dbNow = Date.parse('2026-12-18T12:00:00Z');
+  const dev = { label: 'PC', owner_id: 'me', beat_at: new Date(dbNow - 30000).toISOString(), state: 'running', controls: true };
+  const ctx = { device: dev, me: 'me', roles: {}, sessionList: {}, limits: null, readAt: dbNow - 5000 };
+  for (const skew of [-5 * 60000, 0, 5 * 60000]) {
+    const browser = dbNow + skew, offset = R.clockOffset(new Date(dbNow).toISOString(), browser, browser);
+    assert.equal(R.verdict({ ...ctx, now: browser + offset }, 'stop', { role: 'master', name: 'master' }), null, `skew ${skew}`);
+  }
+  assert.match(R.verdict({ ...ctx, readAt: null, now: dbNow + 5 * 60000 }, 'stop', { role: 'master', name: 'master' }), /silent/, 'without the offset a fast clock would grey it');
+  assert.equal(R.SILENT_MS, 3 * 60000, "the database's 3 minutes (db/031 harness_request)");
+});
+
+test('W3-2 a stale list cache refuses: no read for more than 3 minutes greys every button with the time of the data', () => {
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const ctx = { device: { label: 'PC', owner_id: 'me', beat_at: new Date(now - 30000).toISOString(), state: 'running', controls: true }, me: 'me', roles: {}, sessionList: {}, limits: null, now };
+  assert.equal(R.verdict({ ...ctx, readAt: now - 60000 }, 'stop', { role: 'master', name: 'master' }), null);
+  assert.match(R.verdict({ ...ctx, readAt: now - 4 * 60000 }, 'stop', { role: 'master', name: 'master' }), /^the page's data is from \d\d:\d\d: it cannot read the database now$/);
+  assert.equal(R.verdict({ ...ctx, readAt: now - 4 * 60000 }, 'copy', { name: 'x' }), null, 'Copy needs no PC');
+});
+
+test('W3-2 partsAtHead: only parts at or below the head read; a newer one asks for the head again', () => {
+  const rows = [{ part: 'household', seq: 3 }, { part: 'list:a', seq: 1 }, { part: 'list:b', seq: 4 }];
+  assert.deepEqual(R.partsAtHead(rows, { seq: 3 }), { rows: rows.slice(0, 2), newer: true });
+  assert.deepEqual(R.partsAtHead(rows, { seq: 4 }), { rows, newer: false });
+  assert.deepEqual(R.partsAtHead(rows, null), { rows, newer: false }, 'no head read: nothing to compare');
+});
+
+test('W3-2 freshness: "data from" when old or a push failed, with the failed push time and error; nothing when fresh', () => {
+  const now = Date.parse('2026-12-18T12:45:00Z'), loc = (iso) => R.hhmm(Date.parse(iso));
+  assert.equal(R.freshness({ last_push_at: '2026-12-18T12:44:30Z' }, { updated_at: '2026-12-18T12:44:00Z' }, now), null);
+  assert.equal(R.freshness({ last_push_at: '2026-12-18T12:41:00Z' }, null, now), 'Data from ' + loc('2026-12-18T12:41:00Z') + ' (4 min old).');
+  const f = R.freshness({ last_push_at: '2026-12-18T12:44:00Z', last_push_error: '2026-12-18T12:44:50.000Z harness_push: upstream broke' }, null, now);
+  assert.equal(f, 'Data from ' + loc('2026-12-18T12:44:00Z') + ' · last push failed ' + loc('2026-12-18T12:44:50Z') + ': harness_push: upstream broke.');
+  assert.match(R.freshness({ last_push_error: 'odd text' }, null, now), /^last push failed: odd text\.$/);
+  assert.equal(R.freshness(null, null, now), null);
+});
+
+// HomeOS wave 5 #4: the page's own settings (view, zoom, panels, Configurations tab) live in preferences app harness-ui
+test('harness page settings: the row wins, keys only this browser has go up, nothing else is touched', () => {
+  assert.equal(R.UI_APP, 'harness-ui');
+  assert.deepEqual(R.mirrorPlan({ 'eis-zoom': '2', 'eis-cfg-tab': 'limits' }, null), { setLocal: {}, push: { 'eis-zoom': '2', 'eis-cfg-tab': 'limits' } });
+  assert.deepEqual(R.mirrorPlan({ 'eis-zoom': '2', 'eisenhower-harness-view': 'modern' }, { 'eis-zoom': '3', other: 'x' }),
+    { setLocal: { 'eis-zoom': '3' }, push: { 'eisenhower-harness-view': 'modern' } });
+  assert.deepEqual(R.mirrorPlan({ 'eis-zoom': '3' }, { 'eis-zoom': '3' }), { setLocal: {}, push: {} });
+  assert.deepEqual(R.mirrorPlan({ 'not-a-ui-key': 'x' }, null), { setLocal: {}, push: {} });
 });

@@ -77,6 +77,9 @@
     if (status === 401 || code === 'PGRST301' || code === 'PGRST303') return e('auth', 'Session ended. Sign in again.', { refresh: true });
     // 22023 is the sensitive-data screen and also "bad value" (db/010): told apart by the text
     if (code === '22023' && (!msg || /^sensitive data/i.test(msg))) return e('sensitive', msg ? msg.replace(/^sensitive data: /, 'Not saved: this ') + '. Remove it and save again.' : 'Not saved: sensitive data.');
+    // W4-4 (db/053): a card answered meanwhile by someone else; the database names the first answer
+    const am = code === '22023' && msg.match(/^already answered by (.+)$/i);
+    if (am) return e('answered', 'Answered meanwhile by ' + am[1].trim() + '. Your answer was not saved.');
     // round 3: the database's own text first (db/012 says "the default tag list is not archived", which is not an archived list)
     const archived = /tag list is archived/i.test(msg) ? 'This tag list is archived. Restore it first.' : 'This list is archived. Restore it first.';
     if (code === '22023' && !DB_TEXT[msg] && /archived/i.test(msg)) return e('denied', archived);
@@ -224,6 +227,14 @@
     details.decision = Object.assign({}, details.decision, { answer: value, answered_by: who || null, answered_at: nowIso });
     return inPlaceCheck(t) ? { details } : { details, status: 'done' };
   }
+  // W4-4 (db/053, one answer wins): when a save of my answer meets a row someone else answered differently, the sentence to show
+  // instead of a generic clash; null otherwise. names: handle -> display name
+  function answeredMeanwhile(remote, mine, names) {
+    const r = decisionOf(remote), m = mine && isPlain(mine.details) && isPlain(mine.details.decision) ? mine.details.decision : null;
+    if (!r || r.answer === null || !m || (m.answer !== 0 && m.answer !== 1) || m.answer === r.answer) return null;
+    const who = r.answered_by ? (names && names[r.answered_by]) || r.answered_by : 'someone';
+    return 'Answered meanwhile by ' + who + ': ' + (r.answer ? r.label_1 : r.label_0) + '.';
+  }
   // the Done control (Max 2026-11-11): shown on every task, off with a reason when completing by hand would be wrong; '' = may complete.
   // The same rule for the board card's button and the task window's checkbox
   function doneBlock(t, o) {
@@ -307,6 +318,20 @@
     const off = !household && !['inherit', 'guided'].includes(m);
     return { mode: m, off, why: off ? AUTONOMY_HOUSEHOLD : '' };
   });
+  // W4-1b (HomeOS C13): the newest entry of ai.sessions (by at) when it recorded the mode it really ran as (effective, why, host; claim.js
+  // sessionsAfter) and that differs from the mode the task is set to run as (autonomyOf); null otherwise, also for an entry without effective
+  function lastRunMode(t, setMode) {
+    const ss = t && isPlain(t.ai) && Array.isArray(t.ai.sessions) ? t.ai.sessions.filter(isPlain) : [];
+    if (!ss.length) return null;
+    const ms = x => { const v = Date.parse(x.at || ''); return isNaN(v) ? -1 : v; };
+    const last = ss.reduce((a, b) => ms(b) >= ms(a) ? b : a);
+    const eff = typeof last.effective === 'string' ? last.effective.trim() : '';
+    if (!eff || eff === setMode) return null;
+    const why = (Array.isArray(last.why) ? last.why.filter(x => typeof x === 'string').join('; ') : typeof last.why === 'string' ? last.why : '').trim().slice(0, 300);
+    return { mode: eff, name: AUTONOMY_NAME[eff] || eff, why, host: typeof last.host === 'string' ? last.host.slice(0, 80) : '', at: typeof last.at === 'string' ? last.at : '', session: typeof last.name === 'string' ? last.name.slice(0, 120) : '' };
+  }
+  // the line under the Autonomy row: "last run: Mixed · <why> · <host> · <when>" (when: the page's own date and time of at)
+  const lastRunText = (r, when) => !r ? '' : 'last run: ' + [r.name, r.why, r.host, when].filter(Boolean).join(' · ');
   // the neutral hint under a task's choice (2026-11-11, no ceiling): the mode the task runs as and its list's, only when they differ; '' else
   function autonomyHint(choice, inherited, listMode) {
     const lm = AUTONOMY_NAME[listMode] && listMode !== 'inherit' ? listMode : 'guided';
@@ -383,6 +408,78 @@
     const c = delegateCard(md);
     return c && c.questions.length && answerSection(md) ? c : null;
   }
+  // W4-2 (db/052): the plan a household person may approve on the board when no master runs (a fallback). The version of the last
+  // "Plan v<n> ready for approval" line (the same line HomeOS approve.js reads), or null: no such line, a "Changes needed" or an
+  // "## Answer (read …)" below it (a new plan comes first), an approval of that version already in ai.approval, or a closed task.
+  // The database (approve_plan) checks all of it again and computes the hash; this only decides whether the button is shown
+  const PLAN_READY_LINE = /^Plan v(\d+) ready for approval\b.*$/gm;
+  function planReadyOf(t) {
+    if (!t || CLOSED.includes(t.status)) return null;
+    const s = String(t.notes || '').replace(/\r\n?/g, '\n');
+    let last = null;
+    for (const m of s.matchAll(PLAN_READY_LINE)) last = m;
+    if (!last) return null;
+    if (/^(?:Changes needed\b|## Answer \(read )/m.test(s.slice(last.index + last[0].length))) return null;
+    const v = Number(last[1]), a = isPlain(t.ai) && isPlain(t.ai.approval) ? t.ai.approval : null;
+    return a && Number(a.plan_version) === v ? null : v;
+  }
+  // HomeOS wave 5 #14: one Decision section. When a card asks questions and its plan waits for approval, the approval is one more question
+  // there (last, unnumbered), sent with the other answers by the one Send answer: Approve runs approve_plan first; Changes needed (or an
+  // own answer, the change wanted) adds the line "Changes needed[: text]" under ## Your answer, the line approve.js and planReadyOf read
+  const planQuestion = v => ({ q: 'Approve plan v' + v + '?', options: ['Approve plan v' + v, 'Changes needed'], more: [], recIndex: -1, ownLetter: 'C', plan: v });
+  // the answer to it: { approve: true } or { line: 'Changes needed…' }; null = not answered
+  function planAnswer(q, a) {
+    const s = String(a || '').replace(/\s+/g, ' ').trim();
+    if (!q || !s) return null;
+    if (s === q.options[0]) return { approve: true };
+    return { line: s === q.options[1] ? 'Changes needed' : 'Changes needed: ' + s.replace(/^changes needed:?\s*/i, '') };
+  }
+  const PLAN_APPROVE_HINT = 'No master has approved it yet. Approving here adds "Approved by <you> · plan v<n>" and the record a Do session checks. Read the plan in the description first.';
+  // the text under the button when approve_plan refuses (restError's { code, message })
+  function approvePlanError(err) {
+    const e = err || {}, code = String(e.code || ''), msg = String(e.message || '');
+    if (e.kind === 'network') return 'Offline: approve the plan when you are back online. Nothing was sent.';
+    if (code === 'PT409' || code === '40001') return 'The task changed meanwhile: close it, open it again and read the plan again.';
+    if (code === '42501') return 'Only a household person who may edit this list approves a plan here.';
+    if (code === '22023' && msg) return msg.charAt(0).toUpperCase() + msg.slice(1) + '.';
+    return 'Not approved: ' + (msg || 'try again');
+  }
+  // W4-1 (HomeOS card contract C9, C10; claim.js contractOf): the decision block of a card the harness raised with --blocker. Reads only the
+  // named fields of ai.delegate: cannot, reason, summary, facts, tried [{ step, tried, outcome, error, at, host }], stopped, need { who,
+  // account, role }, blocker, options [{ id, label, done_by, effect }], host, at, rule_id, effective_mode, mode_source. null for an older card
+  // (no cannot and no blocker): the window then shows what it parses from the card text (delegateCard), as before. An option done by the person
+  // carries a warning: their own hands are meant only for access (their own sign-in or account), escalation.js checkDelegate
+  const DV_BLOCKER = { policy: 'a rule reserves this for a person', access: 'an account or permission the harness does not have', info: 'a fact only a person knows', classifier: 'the escalation classifier refused the step' };
+  const DV_NEED = [['who', 'Who'], ['account', 'Account or organisation'], ['role', 'Role or permission']];
+  function delegateView(t) {
+    const d = t && isPlain(t.ai) && isPlain(t.ai.delegate) ? t.ai.delegate : null;
+    const str = (x, n) => typeof x === 'string' ? x.trim().slice(0, n || 1000) : '';
+    const arr = x => Array.isArray(x) ? x : [];
+    if (!d || !(str(d.cannot) || str(d.blocker))) return null;
+    const blocker = Object.prototype.hasOwnProperty.call(DV_BLOCKER, d.blocker) ? d.blocker : '';
+    const warnOf = o => o.done_by !== 'person' ? '' : blocker === 'access' ? 'Needs your own hands: your own sign-in or account.'
+      : 'Needs your own hands, but the blocker is ' + (blocker || 'not set') + ': a person\'s hands are meant only for access. Ask the harness to do it.';
+    return {
+      cannot: str(d.cannot, 300).replace(/^cannot[:\s]+/i, '').replace(/^./, c => c.toUpperCase()), reason: str(d.reason), summary: str(d.summary, 600),
+      facts: arr(d.facts).map(x => typeof x === 'string' ? x.trim() : isPlain(x) ? str(x.text || x.fact) : '').filter(Boolean).slice(0, 30),
+      tried: arr(d.tried).filter(isPlain).slice(-10).map(e => ({ step: str(e.step, 300), tried: str(e.tried, 300), outcome: str(e.outcome, 300), error: str(e.error, 300), at: str(e.at, 40), host: str(e.host, 80) })),
+      stopped: str(d.stopped, 600),
+      need: isPlain(d.need) ? DV_NEED.filter(([k]) => str(d.need[k])).map(([k, label]) => ({ label, text: str(d.need[k], 300) })) : [],
+      blocker, blockerWord: blocker ? DV_BLOCKER[blocker] : '',
+      options: arr(d.options).filter(o => isPlain(o) && str(o.label)).map(o => ({ id: str(o.id, 8), label: str(o.label, 400), doneBy: ['harness', 'board', 'person'].includes(o.done_by) ? o.done_by : '', effect: str(o.effect, 300), warn: warnOf(o) })),
+      host: str(d.host, 80), at: str(d.at, 40),
+      why: { rule: str(d.rule_id, 80), mode: str(d.effective_mode, 20), source: str(d.mode_source, 80) }
+    };
+  }
+  // the contract option behind an answer chip of the card text: the same letter (A) …), else the same label; null when none
+  function dvOptionFor(dv, label) {
+    if (!dv || !label) return null;
+    const head = s => (String(s).match(/^([A-Z])[).:]\s/) || [])[1] || '';
+    const h = head(label);
+    return dv.options.find(o => (h && (o.id === h || head(o.label) === h)) || o.label === label) || null;
+  }
+  // one numbered line of the tried list: "<step>: <tried> -> <outcome> (<error>)", as the harness journal writes it (journal.js triedLine)
+  const dvTriedLine = e => (e.step ? e.step + ': ' : '') + (e.tried || '') + (e.outcome ? ' → ' + e.outcome : '') + (e.error ? ' (' + e.error + ')' : '');
   // the hint beside Accept: every question needs an answer first
   const decisionHint = (n, complete) => !n ? '' : complete ? 'Ready to send.' : n > 1 ? 'Answer every question to accept.' : 'Pick an answer to accept.';
   // the overall monthly cap under a list's budget (budget_status rows; db/033 keeps a list cap at or below it); '' when none is set
@@ -430,8 +527,8 @@
     const held = [], keep = h => { held.push(h); return '\u0000' + (held.length - 1) + '\u0000'; };
     return escHtml(String(s || '').replace(/\u0000/g, ''))
       .replace(/`([^`\n]+)`/g, (m, c) => keep('<code>' + c + '</code>'))
-      .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => /^https?:\/\//i.test(url) && !/&(?:quot|#39|lt|gt);/.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener">') + text.replace(/https?:\/\//gi, keep) + keep('</a>') : m)
-      .replace(/(?<![\w\u0000]|\]\()https?:\/\/(?:(?!&(?:quot|#39|lt|gt);)[^\s\u0000])+/gi, m => { const url = bareUrl(m); return url ? keep('<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>') + m.slice(url.length) : m; })
+      .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, (m, text, url) => /^https?:\/\//i.test(url) && !/&(?:quot|#39|lt|gt);/.test(url) ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">') + text.replace(/https?:\/\//gi, keep) + keep('</a>') : m)
+      .replace(/(?<![\w\u0000]|\]\()https?:\/\/(?:(?!&(?:quot|#39|lt|gt);)[^\s\u0000])+/gi, m => { const url = bareUrl(m); return url ? keep('<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>') + m.slice(url.length) : m; })
       .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/\*(?!\s)(.+?)\*/g, '<em>$1</em>')
       .replace(/\u0000(\d+)\u0000/g, (m, i) => held[Number(i)]);
   }
@@ -553,13 +650,52 @@
   // read only (card contract 7): closed, or in an archived list
   const readOnlyTask = (t, listArchived) => !!t && (CLOSED.includes(t.status) || !!listArchived);
   const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, CONTINUE_REF = /^[a-z0-9_-]{1,64}#[0-9]{1,7}$/;
+  // W4-3 (HomeOS W1-10, claim.js leaseState): who holds a task. ai.lease { holder, until, host, beat_at, claimed_at } as the harness writes it;
+  // a released lease is deleted. Stale once "until" plus the 5 minutes' grace another device's lease gets is past (the session is gone without
+  // a release). null: no lease, or a closed task. nowMs is a parameter (no clock in the core)
+  const LEASE_GRACE_MS = 5 * 60000;
+  function leaseView(t, nowMs) {
+    const l = t && isPlain(t.ai) && isPlain(t.ai.lease) ? t.ai.lease : null;
+    if (!l || typeof l.holder !== 'string' || !l.holder.trim() || CLOSED.includes(t.status)) return null;
+    const until = Date.parse(l.until || '');
+    if (isNaN(until)) return null;
+    const beat = Date.parse(l.beat_at || l.claimed_at || '');
+    const ageMin = isNaN(beat) ? null : Math.max(0, Math.floor((nowMs - beat) / 60000));
+    const holder = l.holder.trim().slice(0, 120), host = typeof l.host === 'string' ? l.host.trim().slice(0, 80) : '';
+    const stale = nowMs > until + LEASE_GRACE_MS;
+    const age = ageMin === null ? '' : ageMin < 1 ? 'beat just now' : ageMin < 120 ? 'beat ' + ageMin + ' min ago' : 'beat ' + Math.floor(ageMin / 60) + ' h ago';
+    return { holder, host, until: l.until, ageMin, stale, person: l.held_by_person === true,
+      chip: (stale ? 'stale · ' : '') + holder + (host ? ' · ' + host : ''),
+      line: (stale ? 'Stale: ' : 'Held by ') + holder + (host ? ' on ' + host : '') + (age ? ' · ' + age : '') + (stale ? ' · its lease ran out; the next scan frees it' : '') };
+  }
+  // W4-5b (HomeOS W2-12, C17; children.js, fault.js): where an agent-made task came from, ai.origin { child, parent_gid, reason, key, by | session,
+  // plan_version }. line: "made by <session> · reason <reason> · from plan v<n> of #<parent gid>" (the plan part only when recorded); null for a
+  // task a person made (no origin)
+  function originOf(t) {
+    const o = t && isPlain(t.ai) && isPlain(t.ai.origin) ? t.ai.origin : null;
+    if (!o) return null;
+    const str = (x, n) => typeof x === 'string' ? x.trim().slice(0, n) : '';
+    const gid = /^\d{1,9}$/.test(String(o.parent_gid === undefined || o.parent_gid === null ? '' : o.parent_gid)) ? String(o.parent_gid) : '';
+    const reason = str(o.reason, 40), by = str(o.by, 120) || str(o.session, 120);
+    if (!gid && !reason) return null;
+    const pv = Number.isInteger(o.plan_version) && o.plan_version > 0 ? o.plan_version : null;
+    return { child: o.child === true, parentGid: gid, reason, by, planVersion: pv,
+      line: 'made by ' + (by || 'an agent') + (reason ? ' · reason ' + reason : '') + (pv ? ' · from plan v' + pv + (gid ? ' of #' + gid : '') : gid ? ' · from #' + gid : '') };
+  }
+  // the question before a person's move, completion or cancel of a held task ('' when nobody holds it, or the lease is stale)
+  function leaseWarn(t, nowMs, verb) {
+    const v = leaseView(t, nowMs);
+    return !v || v.stale ? '' : 'An agent' + (v.host ? ' on ' + v.host : '') + ' holds this task (' + v.holder + '): ' + (verb || 'move it') + ' anyway?';
+  }
   // Continue in Claude (card contract 8-10): the latest do session, else the latest plan; null when there is none or its id or ref is not clean
   function continueLink(t, slug) {
     const all = t && isPlain(t.ai) && Array.isArray(t.ai.sessions) ? t.ai.sessions.filter(isPlain) : [];
     const pick = role => { const r = all.filter(s => s.role === role); return r.length ? r[r.length - 1] : null; };
     const s = pick('do') || pick('plan'), ref = String(slug || '') + '#' + (t ? t.num : '');
     if (!s || !SESSION_ID.test(String(s.session_id || '')) || !CONTINUE_REF.test(ref)) return null;
-    return { sid: s.session_id, href: 'homeos-claude://continue?sid=' + s.session_id + '&ref=' + encodeURIComponent(ref), command: 'claude --resume ' + s.session_id + ' --fork-session' };
+    // W4-3: the device the session ran on; its transcript is only there (the handler refuses on another PC)
+    const host = typeof s.host === 'string' ? s.host.trim().slice(0, 80) : '';
+    return { sid: s.session_id, href: 'homeos-claude://continue?sid=' + s.session_id + '&ref=' + encodeURIComponent(ref), command: 'claude --resume ' + s.session_id + ' --fork-session', host, ranOn: host ? 'ran on ' + host : '' };
   }
   // Continue in Claude never clicks silently (homeos-tasks#208): the on-page message for a click that opened nothing
   // ('no-handler': the window kept focus, so no protocol handler launched) or a task with no session ('no-session').
@@ -1020,6 +1156,26 @@
     return (ids || []).slice();
   }
   const rowFromPrefs = (profileId, prefs) => ({ profile_id: profileId, app: 'tasksdashboard', prefs: Object.assign(clone(prefs), { version: 2 }) });
+  // writes merge by key (db/054 merge_preferences, HomeOS wave 5 #4): only the top-level keys that differ from what this client last
+  // wrote or read go out; a key this version does not know (written by a newer client) is never sent, so it is never dropped.
+  // base null = nothing known yet: every key of next goes out (still a merge, the row's other keys stay)
+  const PREFS_APP = 'tasksdashboard';
+  const canonJson = v => JSON.stringify(v, (k, x) => isObj(x) ? Object.fromEntries(Object.keys(x).sort().map(y => [y, x[y]])) : x);
+  function prefsDiff(base, next) {
+    const n = isObj(next) ? next : {}, b = isObj(base) ? base : null, patch = {}, remove = [];
+    Object.keys(n).forEach(k => { if (n[k] === undefined) return; if (!b || canonJson(b[k]) !== canonJson(n[k])) patch[k] = clone(n[k]); });
+    if (b) Object.keys(b).forEach(k => { if (!(k in n) || n[k] === undefined) remove.push(k); });
+    return { patch, remove, empty: !Object.keys(patch).length && !remove.length };
+  }
+  // what the database does with a merge (and the fallback before db/054: read, merge here, write the merged row): (row - remove) || patch
+  function mergePrefs(row, patch, remove) {
+    const out = isObj(row) ? clone(row) : {};
+    (remove || []).forEach(k => { delete out[k]; });
+    Object.keys(patch || {}).forEach(k => { out[k] = clone(patch[k]); });
+    return out;
+  }
+  // a database without db/054: PostgREST answers PGRST202 (no such function) or 404
+  const noMergeRpc = r => !!r && !r.ok && (r.status === 404 || (r.err && r.err.code === 'PGRST202'));
 
   // display quadrant for an item without one (CLI without --q, other projects); never written back
   function deriveQuadrant(t, settings, now) {
@@ -2079,7 +2235,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,

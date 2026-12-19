@@ -181,9 +181,9 @@ test('today timeline: done / failed / scheduled / not reported, runs of other da
 
 test('heartbeat: online within 60 s, offline after, never seen', () => {
   const now = T('2026-12-17T12:00:00Z');
-  assert.deepEqual(DD.heartbeatState([{ seen_at: '2026-12-17T11:59:30Z' }], now), { online: true, seen: T('2026-12-17T11:59:30Z') });
+  assert.deepEqual(DD.heartbeatState([{ seen_at: '2026-12-17T11:59:30Z', host: 'PC-A' }, { seen_at: '2026-12-17T11:50:00Z', host: 'PC-B' }], now), { online: true, seen: T('2026-12-17T11:59:30Z'), host: 'PC-A' });
   assert.equal(DD.heartbeatState([{ seen_at: '2026-12-17T11:58:59Z' }, { seen_at: '2026-12-17T11:50:00Z' }], now).online, false);
-  assert.deepEqual(DD.heartbeatState([], now), { online: false, seen: null });
+  assert.deepEqual(DD.heartbeatState([], now), { online: false, seen: null, host: null });
 });
 
 test('command validation: the allow-list of R7 (plug on/off; heater mode from the set, target 5-35 step 0.5)', () => {
@@ -296,10 +296,10 @@ test('builder: average per room per day, none = one combined line, min and max, 
   const one = DD.aggregate(d, { ...sel, compare: 'none' }, now); assert.equal(one.lines.length, 1); assert.ok(Math.abs(one.lines[0].segments.flat()[2].v - 20) < 1e-9);
   assert.ok(DD.aggregate(d, { ...sel, agg: 'min' }, now).lines[0].segments.flat().every((p) => p.v === 17));
   assert.ok(DD.aggregate(d, { ...sel, agg: 'max' }, now).lines[1].segments.flat().every((p) => p.v === 23));
-  const sm = r.summary[0]; assert.equal(sm.min, 18); assert.equal(sm.max, 22); assert.ok(Math.abs(sm.avg - 20) < 1e-9); assert.equal(sm.current, 18.5); assert.equal(sm.change, 0);
+  const sm = r.summary[0].all; assert.equal(sm.min, 18); assert.equal(sm.max, 22); assert.ok(Math.abs(sm.avg - 20) < 1e-9); assert.equal(sm.current, 18.5); assert.equal(sm.change, 0);
   const e = DD.aggregate(d, DD.cleanSelection({ metrics: ['energy_kwh'], devices: [4], agg: 'avg', bucket: 'day', compare: 'device', range: 'week' }, d), now);
   const full = e.lines[0].segments.flat().filter((p) => Math.abs(p.v - 2.4) < 1e-9); assert.ok(full.length >= 5, 'a full day is 24 x 0.1 kWh');
-  assert.ok(e.summary[0].total); assert.ok(Math.abs(e.summary[0].avg - 16.8) < 0.2);
+  assert.ok(e.summary[0].total); assert.ok(Math.abs(e.summary[0].all.avg - 16.8) < 0.2); assert.equal(e.summary[0].rows.length, 1);
 });
 
 test('builder: auto bucket by range, Lisbon week starts on Monday, custom dates, units become small multiples', () => {
@@ -315,7 +315,7 @@ test('builder: auto bucket by range, Lisbon week starts on Monday, custom dates,
 
 test('presets pick the metrics and devices that have data', () => {
   const { d } = store();
-  const c = DD.builderDefaults(d, 'comfort'); assert.deepEqual(c.metrics, ['temperature_c']); assert.deepEqual(c.devices, [1, 2, 3]); assert.equal(c.compare, 'room');
+  const c = DD.builderDefaults(d, 'comfort'); assert.deepEqual(c.metrics, ['temperature_c']); assert.deepEqual(c.devices, [1, 2, 3]); assert.equal(c.compare, 'device');
   const e = DD.builderDefaults(d, 'energy'); assert.deepEqual(e.devices, [4]); assert.equal(e.agg, 'sum');
   assert.deepEqual(Object.keys(DD.PRESETS), ['comfort', 'heating', 'air', 'energy']);
 });
@@ -350,4 +350,76 @@ test('too few to draw: under 2 points; energy that is all zeros or has under 2 n
   assert.ok(!DD.tooFew([0, 0.4, 0.2], 'energy_kwh'));
   assert.deepEqual(DD.flatPoints({ kind: 'line', segments: [[{ v: 1 }], [{ v: 2 }]] }).map((p) => p.v), [1, 2]);
   assert.deepEqual(DD.flatPoints({ kind: 'bars', bars: [{ v: 3 }] }).map((p) => p.v), [3]);
+});
+
+// devices-stats 2026-12-19: Maksym's screenshot - Temperature of 4 heaters and the Nose, no rooms, Compare by Room, gave one averaged line "No room"
+function noRooms() {
+  const now = T('2026-12-18T12:00:00Z'), hourly = [], readings = [];
+  const names = ['Heater Bedroom', 'Heater Curly', 'Heater Living', 'Heater Max', 'Nose'];
+  const devices = names.map((name, i) => ({ id: i + 1, name, type: i < 4 ? 'heater' : 'sensor', room: null }));
+  for (let i = 1; i <= 14 * 24; i++) {
+    const hour = new Date(now - i * H).toISOString();
+    devices.forEach((d) => {
+      hourly.push({ device_id: d.id, metric: 'temperature_c', hour, min: 15 + d.id, max: 17 + d.id, mean: 16 + d.id, n: 4 });
+      if (d.type === 'heater') hourly.push({ device_id: d.id, metric: 'setpoint_c', hour, min: 20, max: 20, mean: 20, n: 4 });
+    });
+  }
+  devices.forEach((d) => readings.push({ device_id: d.id, metric: 'temperature_c', value: 16.5 + d.id, measured_at: new Date(now - 60000).toISOString() }));
+  return { now, d: { devices, readings, readings_hourly: hourly } };
+}
+
+test('statistics: 5 devices without rooms and a stored "Compare by Room" -> one line and one summary row per device, never "No room"', () => {
+  const { now, d } = noRooms();
+  const sel = DD.cleanSelection({ metrics: ['temperature_c'], devices: [1, 2, 3, 4, 5], pick: 'room', agg: 'avg', compare: 'room', range: 'week' }, d);
+  assert.equal(sel.compare, 'device'); assert.equal(sel.pick, 'device');
+  const r = DD.aggregate(d, sel, now);
+  assert.deepEqual(r.lines.map((l) => l.label), ['Heater Bedroom', 'Heater Curly', 'Heater Living', 'Heater Max', 'Nose']);
+  assert.ok(r.lines.every((l) => !/No room/.test(l.label)));
+  assert.deepEqual(r.lines.map((l) => l.segments.flat()[0].v), [17, 18, 19, 20, 21], 'each line is its own device, not an average');
+  const rows = r.summary[0].rows;
+  assert.equal(rows.length, 5); assert.deepEqual(rows.map((x) => x.current), [17.5, 18.5, 19.5, 20.5, 21.5]);
+  assert.deepEqual(rows.map((x) => [x.min, x.max]), [[17, 17], [18, 18], [19, 19], [20, 20], [21, 21]]);
+  assert.equal(r.summary[0].all.n, rows.reduce((a, x) => a + x.n, 0));
+});
+
+test('statistics: type grouping and one average still exist; with rooms, one line per room', () => {
+  const { now, d } = noRooms();
+  const base = { metrics: ['temperature_c'], devices: [1, 2, 3, 4, 5], agg: 'avg', range: 'week' };
+  assert.deepEqual(DD.aggregate(d, DD.cleanSelection({ ...base, compare: 'type' }, d), now).lines.map((l) => l.label), ['Heater', 'Sensor']);
+  assert.equal(DD.aggregate(d, DD.cleanSelection({ ...base, compare: 'none' }, d), now).lines.length, 1);
+  const { d: withRooms, now: n2 } = store();
+  const sel = DD.cleanSelection({ metrics: ['temperature_c'], devices: [1, 2, 3], compare: 'room', range: 'week' }, withRooms);
+  assert.equal(sel.compare, 'room'); assert.deepEqual(DD.aggregate(withRooms, sel, n2).lines.map((l) => l.label), ['Bedroom', 'Living room']);
+  assert.ok(!DD.hasRooms(d.devices)); assert.ok(DD.hasRooms(withRooms.devices));
+});
+
+test('statistics: a device keeps its colour on every chart and in every selection; targets join the temperature chart', () => {
+  const { now, d } = noRooms();
+  const r = DD.aggregate(d, DD.cleanSelection({ metrics: ['temperature_c', 'setpoint_c'], devices: [1, 2, 3, 4, 5], compare: 'device', range: 'week' }, d), now);
+  const col = (metric, id) => r.lines.find((l) => l.metric === metric && l.deviceId === id).colour;
+  for (let id = 1; id <= 4; id++) assert.equal(col('temperature_c', id), col('setpoint_c', id));
+  assert.equal(new Set([1, 2, 3, 4, 5].map((id) => col('temperature_c', id))).size, 5, 'five devices, five colours');
+  const only4 = DD.aggregate(d, DD.cleanSelection({ metrics: ['temperature_c'], devices: [4], compare: 'device', range: 'week' }, d), now);
+  assert.equal(only4.lines[0].colour, col('temperature_c', 4), 'the same colour when chosen alone');
+  assert.equal(DD.deviceColour(d.devices, 1), 1); assert.equal(DD.deviceColour([...Array(10)].map((_, i) => ({ id: i + 1 })), 9), 1, 'colours wrap after 8');
+  const charts = DD.chartsByMetric(r);
+  assert.equal(charts.length, 1); assert.deepEqual(charts[0].metrics, ['temperature_c', 'setpoint_c']); assert.equal(charts[0].lines.filter((l) => l.target).length, 4);
+  const alone = DD.chartsByMetric(DD.aggregate(d, DD.cleanSelection({ metrics: ['setpoint_c'], devices: [1], compare: 'device', range: 'week' }, d), now));
+  assert.deepEqual(alone.map((c) => c.metrics), [['setpoint_c']]);
+});
+
+test('statistics: a span with no data from any device is a no-data span; one silent device is not', () => {
+  const step = H, line = (pts) => ({ segments: [pts.map((t) => ({ t: t * H, v: 1 }))] });
+  assert.deepEqual(DD.noDataSpans([line([0, 1, 2, 10, 11]), line([0, 1, 2, 3, 10])], step, 0, 20 * H), [{ from: 3 * H, to: 10 * H }]);
+  assert.deepEqual(DD.noDataSpans([line([0, 1, 2, 3, 4]), line([0, 4])], step, 0, 20 * H), []);
+  const at = DD.valuesAt([{ segments: [[{ t: 0, v: 18 }, { t: H, v: 19 }]] }, { segments: [[{ t: H, v: 21 }]] }], H + 60000, H);
+  assert.deepEqual(at.map((x) => x.v), [21, 19]);
+});
+
+// HomeOS wave 5 #4: the choices go to preferences app devices by key
+test('devices prefsPatch: only the changed top-level keys; removed keys named; nothing known yet = everything', () => {
+  assert.deepEqual(DD.prefsPatch({ tab: 'stats', by: 'room' }, { tab: 'devices', by: 'room' }), { patch: { tab: 'devices' }, remove: [], empty: false });
+  assert.deepEqual(DD.prefsPatch({ tab: 'stats', range: 'day' }, { tab: 'stats' }).remove, ['range']);
+  assert.equal(DD.prefsPatch({ builder: { a: 1 } }, { builder: { a: 1 } }).empty, true);
+  assert.deepEqual(DD.prefsPatch(null, { tab: 'stats' }).patch, { tab: 'stats' });
 });

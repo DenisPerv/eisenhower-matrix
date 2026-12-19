@@ -9,6 +9,11 @@
                /api/limits -> rpc/harness_prefs_write on the person's own row (PT409 stale: read again, retried once); each PC syncs it
      events    polls the head's seq every 5 s while the page is visible (60 s hidden) and calls the page's change / runs handlers
      can       greys what the web cannot carry out now (decisions 2 and 5): "Not available on the web page" with the reason
+   Clock (HomeOS W3-2): every age (silent, offline, Live, the buttons) is measured on the database's clock: rpc/harness_now gives an offset
+   (db/050 or later; until then this browser's clock), so a browser clock that is minutes wrong changes no button. A page whose own reads
+   have failed for longer than SILENT_MS refuses every button ("the page's data is from <time>"). Each tick shows "data from <time>" and
+   "last push failed <time>: <error>" from the device row (harness_beat of W3-2). A run is read only at its head's seq: parts newer
+   than the head read are a push in between, so the head is read again first.
    Sign-in: the board's session (td.auth, Web Lock td.refresh, BroadcastChannel td.auth); signed out on a hosted origin it goes to
    /signin?next=/harness/. Network: only TD_CONFIG.supabaseUrl. Text from the database reaches the page only through harness.js,
    which renders agent text with textContent or its escaping helpers. */
@@ -72,9 +77,13 @@
   // may this reader press this control now? null = yes, else the reason after "Not available on the web page" (decisions 2 and 5)
   function verdict(ctx, action, s, extra) {
     var dev = ctx.device, label = dev ? dev.label : 'the PC';
-    if (action === 'claude') return 'needs this computer (run the local page)';
+    // HomeOS W4-7a (Q13 B): Continue in Claude is a homeos-claude:// link the handler on the PC where the session ran opens; the web
+    // cannot tell which PC this browser is on, so the link stays live, its title names that PC, and on any other computer the #211
+    // answer says "ran on <PC>, open it there" (harness.js continueFeedbackText)
+    if (action === 'claude') return null;
     if (action === 'copy') return null;   // the command text is in the published model; copying it needs no PC
     if (!dev) return 'no PC publishes this run';
+    if (ctx.readAt != null && ctx.now - ctx.readAt > SILENT_MS) return "the page's data is from " + hhmm(ctx.readAt) + ': it cannot read the database now';
     var silent = !dev.beat_at || ctx.now - Date.parse(dev.beat_at) > SILENT_MS || dev.state !== 'running';
     if (silent) return label + ' is silent';
     if (!dev.controls) return 'remote control is off on ' + label;
@@ -90,6 +99,29 @@
     var id = s ? ctx.sessionList[s.name] : null;
     if (s && !id) return 'this session belongs to no list you own';
     return ownsList(id) ? null : 'only the owners of ' + (s && s.list ? s.list : 'this list') + ' may';
+  }
+
+  // ---------- pure: the database clock and fresh data (HomeOS W3-2) ----------
+  function hhmm(ms) { var d = new Date(ms); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  // the database clock minus this browser's, from one harness_now call sent at sentMs and answered at gotMs; null when it gave no time
+  function clockOffset(serverIso, sentMs, gotMs) { var t = Date.parse(serverIso); return isNaN(t) ? null : Math.round(t - (sentMs + gotMs) / 2); }
+  // the rows of a run readable at its head: { rows, newer } - newer: a part written after the head was read (read the head again)
+  function partsAtHead(rows, head) {
+    var at = head && head.seq != null ? Number(head.seq) : null, newer = false;
+    var out = (rows || []).filter(function (r) { if (at == null || r.seq == null || Number(r.seq) <= at) return true; newer = true; return false; });
+    return { rows: out, newer: newer };
+  }
+  // the line under the header: "Data from 12:41 · last push failed 12:43: <error>", or null when the data is under 2 minutes old and the
+  // last push went through. d: the device row; h: the opened run's head; now: database time (ms)
+  function freshness(d, h, now) {
+    if (!d) return null;
+    var at = NaN;
+    [d.last_push_at, h && h.updated_at].forEach(function (x) { var t = Date.parse(x); if (!isNaN(t) && (isNaN(at) || t > at)) at = t; });
+    var fail = d.last_push_error ? String(d.last_push_error) : '', m = /^(\S+)\s+([\s\S]*)$/.exec(fail), failAt = m ? Date.parse(m[1]) : NaN;
+    var parts = [];
+    if (!isNaN(at) && (fail || now - at > 2 * 60000)) parts.push('Data from ' + hhmm(at) + (now - at > 2 * 60000 ? ' (' + Math.round((now - at) / 60000) + ' min old)' : ''));
+    if (fail) parts.push('last push failed' + (!isNaN(failAt) ? ' ' + hhmm(failAt) : '') + ': ' + (m && !isNaN(failAt) ? m[2] : fail).slice(0, 200));
+    return parts.length ? parts.join(' · ') + '.' : null;
   }
 
   // ---------- pure: Workload limits from the person's own row (db/041) ----------
@@ -182,9 +214,34 @@
   // #207: the address of a run, its device included when known
   function runHash(ts, dev) { return '#run=' + ts + (dev ? '&device=' + dev : ''); }
 
+  // ---------- the page's own settings in the database (HomeOS wave 5 #4) ----------
+  // The view (Modern / Classic), the zoom, the panel layout of each view and the Configurations tab were kept only in this browser's
+  // localStorage. They now live in the person's preferences row app 'harness-ui' (db/054 rpc/merge_preferences, by key); localStorage
+  // stays as the offline cache harness.js and config.js read at start. The database wins when both have a key; a key only this browser
+  // has goes up (the first visit after the change); a key changed here goes up 1 s later, by itself.
+  var UI_APP = 'harness-ui', UI_KEYS = ['eis-zoom', 'eis-cfg-tab', 'eisenhower-harness-view', 'eisenhower-harness-prefs-modern', 'eisenhower-harness-prefs-classic'];
+  // local, remote: { key: string } (remote null = no row yet) -> { setLocal: { key: string }, push: { key: string } }
+  function mirrorPlan(local, remote, keys) {
+    var setLocal = {}, push = {}, l = local || {}, r = remote && typeof remote === 'object' ? remote : null;
+    (keys || UI_KEYS).forEach(function (k) {
+      var lv = typeof l[k] === 'string' ? l[k] : null, rv = r && typeof r[k] === 'string' ? r[k] : null;
+      if (rv !== null) { if (lv !== rv) setLocal[k] = rv; }
+      else if (lv !== null) push[k] = lv;
+    });
+    return { setLocal: setLocal, push: push };
+  }
+
   // ---------- the browser side ----------
-  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, runRows: runRows, pickRun: pickRun, runHash: runHash, commandArgs: commandArgs, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave }; return; }
+  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { SILENT_MS: SILENT_MS, clockOffset: clockOffset, partsAtHead: partsAtHead, freshness: freshness, hhmm: hhmm, lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, runRows: runRows, pickRun: pickRun, runHash: runHash, commandArgs: commandArgs, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave, UI_APP: UI_APP, UI_KEYS: UI_KEYS, mirrorPlan: mirrorPlan }; return; }
   var W = window, CFG = null, session = null, me = null, device = null, devices = {}, heads = [], roles = {}, lastLimits = null, sessionList = {}, headAt = {};
+  var offsetMs = 0, offsetAt = 0, readAt = null, DEV_COLS = 'device,label,owner_id,beat_at,state,controls', DEV_COLS_W3 = DEV_COLS + ',last_push_at,last_push_error,code', devCols = DEV_COLS_W3;
+  var dbNow = function () { return Date.now() + offsetMs; };   // W3-2: the database's clock
+  // W3-2: the offset from rpc/harness_now, at the start and then once a minute; a database without it keeps this browser's clock
+  function syncClock() {
+    if (offsetAt && Date.now() - offsetAt < 60000) return Promise.resolve();
+    var sent = Date.now(); offsetAt = sent;
+    return rpc('harness_now', {}).then(function (t) { var o = clockOffset(typeof t === 'string' ? t : t && t.now, sent, Date.now()); if (o != null) offsetMs = o; }).catch(function () {});
+  }
   var store = function (s) { try { return s(); } catch (e) { return null; } };
   var ls = { get: function (k) { return store(function () { return localStorage.getItem(k); }); }, set: function (k, v) { store(function () { localStorage.setItem(k, v); }); } };
   var ss = { get: function (k) { return store(function () { return sessionStorage.getItem(k); }); }, set: function (k, v) { store(function () { sessionStorage.setItem(k, v); }); }, del: function (k) { store(function () { sessionStorage.removeItem(k); }); } };
@@ -245,16 +302,20 @@
   var q = encodeURIComponent;
 
   function loadDevices() {
-    return rest('harness_devices?select=device,label,owner_id,beat_at,state,controls').then(function (rows) { devices = {}; (rows || []).forEach(function (d) { devices[d.device] = d; }); });
+    syncClock();
+    return rest('harness_devices?select=' + devCols).catch(function (e) {   // W3-2 columns missing (a database before db/050): the db/031 ones
+      if (devCols === DEV_COLS || !(e.code === '42703' || e.code === '42501' || e.status === 400 || e.status === 403)) throw e;
+      devCols = DEV_COLS; return rest('harness_devices?select=' + devCols);
+    }).then(function (rows) { devices = {}; (rows || []).forEach(function (d) { devices[d.device] = d; }); readAt = dbNow(); });
   }
   function loadHeads() {
-    return rest('harness_heads?select=device,run_ts,seq,live,head,updated_at&order=run_ts.desc').then(function (rows) { heads = rows || []; });
+    return rest('harness_heads?select=device,run_ts,seq,live,head,updated_at&order=run_ts.desc').then(function (rows) { heads = rows || []; readAt = dbNow(); });
   }
   // #207: the opened run's device, chosen once when the page loads (the address, else the newest live run of an online device); the
   // address then names both, so harness.js opens that time and every read and button goes to that device
   function openRun() {
     var rm = /[#&]run=([0-9a-z_-]+)/i.exec(location.hash), dm = /[#&]device=([A-Za-z0-9_-]{1,40})/.exec(location.hash);
-    var r = pickRun(heads, devices, { ts: rm ? rm[1] : null, device: dm ? dm[1] : null }, Date.now());
+    var r = pickRun(heads, devices, { ts: rm ? rm[1] : null, device: dm ? dm[1] : null }, dbNow());
     device = r ? r.device : null;
     if (r && (!rm || rm[1] !== r.ts || !dm || dm[1] !== r.device)) {
       var keep = location.hash.replace(/^#/, '').split('&').filter(function (p) { return p && !/^(run|device)=/.test(p); });
@@ -263,7 +324,7 @@
     }
   }
   var myHeads = function () { return heads.filter(function (h) { return h.device === device; }); };
-  var offlineNow = function () { return deviceOffline(devices[device], myHeads(), Date.now()); };
+  var offlineNow = function () { return deviceOffline(devices[device], myHeads(), dbNow()); };
   var headOf = function (ts) { return myHeads().filter(function (h) { return h.run_ts === ts; })[0] || null; };
 
   var ready = loadConfig().then(function (c) { CFG = c; return refresh(false); }).then(function (s) {
@@ -272,25 +333,68 @@
       throw new Error('not signed in. Sign in on the board (/board/) in this browser, then reload this page');
     }
     me = s.user && s.user.id;
-    return Promise.all([loadDevices(), loadHeads(), rest('list_members?select=list_id,role&profile_id=eq.' + q(me)).then(function (r) { roles = {}; (r || []).forEach(function (m) { roles[m.list_id] = m.role; }); }).catch(function () { roles = {}; })]).then(openRun);
+    return Promise.all([syncClock(), loadDevices(), loadHeads(), rest('list_members?select=list_id,role&profile_id=eq.' + q(me)).then(function (r) { roles = {}; (r || []).forEach(function (m) { roles[m.list_id] = m.role; }); }).catch(function () { roles = {}; })]).then(openRun);
   });
+
+  // the page's settings: every write of a UI key to localStorage (harness.js, config.js) is sent by key; the row read once at start
+  var uiPending = {}, uiRemove = {}, uiTimer = 0, uiApplying = false;
+  function uiFlush() {
+    uiTimer = 0;
+    var patch = uiPending, remove = Object.keys(uiRemove); uiPending = {}; uiRemove = {};
+    if (!Object.keys(patch).length && !remove.length) return;
+    ready.then(function () { return rpc('merge_preferences', { p_app: UI_APP, p_patch: patch, p_remove: remove }); }).catch(function () { /* offline or before db/054: the cache keeps it */ });
+  }
+  function uiQueue(k, v) {
+    if (uiApplying || UI_KEYS.indexOf(k) < 0) return;
+    if (v === null) { delete uiPending[k]; uiRemove[k] = 1; } else { uiPending[k] = v; delete uiRemove[k]; }
+    clearTimeout(uiTimer); uiTimer = setTimeout(uiFlush, 1000);
+  }
+  store(function () {
+    var P = W.Storage && W.Storage.prototype, set0 = P.setItem, del0 = P.removeItem;
+    P.setItem = function (k, v) { var r = set0.apply(this, arguments); if (this === W.localStorage) uiQueue(String(k), String(v)); return r; };
+    P.removeItem = function (k) { var r = del0.apply(this, arguments); if (this === W.localStorage) uiQueue(String(k), null); return r; };
+  });
+  // the row wins: its values go into the cache and, when harness.js already started, into the open page
+  function uiApply(set) {
+    uiApplying = true;
+    try { Object.keys(set).forEach(function (k) { ls.set(k, set[k]); }); } finally { uiApplying = false; }
+    store(function () {
+      if (!W.ZM) return;   // harness.js has not started: it reads the cache itself
+      if ('eisenhower-harness-view' in set && typeof W.setView === 'function') W.setView(set['eisenhower-harness-view'] === 'classic' ? 'classic' : 'modern');
+      if ((('eisenhower-harness-prefs-modern' in set) || ('eisenhower-harness-prefs-classic' in set)) && typeof W.loadP === 'function') { W.PR = W.loadP(W.VIEW); if (typeof W.applyLayout === 'function') W.applyLayout(); if (typeof W.syncDocks === 'function') W.syncDocks(true); }
+      if ('eis-zoom' in set && typeof W.zoomUser === 'function') W.zoomUser(+set['eis-zoom'] || 1);
+    });
+  }
+  ready.then(function () { return rest('preferences?select=prefs&profile_id=eq.' + q(me) + '&app=eq.' + UI_APP); }).then(function (rows) {
+    var local = {}; UI_KEYS.forEach(function (k) { var v = ls.get(k); if (v !== null) local[k] = v; });
+    var plan = mirrorPlan(local, rows && rows[0] ? rows[0].prefs : null);
+    if (Object.keys(plan.setLocal).length) uiApply(plan.setLocal);
+    Object.keys(plan.push).forEach(function (k) { uiPending[k] = plan.push[k]; });
+    if (Object.keys(plan.push).length) uiFlush();
+  }).catch(function () { /* signed out or offline: the cache only */ });
 
   function household(ts, field) {
     return rest('harness_parts?select=v:body->' + field + '&device=eq.' + q(device) + '&run_ts=eq.' + q(ts) + '&part=eq.household').then(function (r) { return r && r[0] ? r[0].v : null; });
   }
-  function readRun(ts) {
-    return rest('harness_parts?select=part,list_id,seq,body&device=eq.' + q(device) + '&run_ts=eq.' + q(ts) + '&part=not.like.' + q('feed:*')).then(function (rows) {
-      var h = headOf(ts), want = h && h.head && Array.isArray(h.head.parts) ? h.head.parts : null, parts = {};
+  // HomeOS W4-10: dev reads another PC's run (Both PCs); the opened run's device by default
+  function readRun(ts, again, dev) {
+    dev = dev || device;
+    var mine = dev === device, hsOf = function () { return heads.filter(function (h) { return h.device === dev; }); }, offNow = function () { return deviceOffline(devices[dev], hsOf(), dbNow()); };
+    return rest('harness_parts?select=part,list_id,seq,body&device=eq.' + q(dev) + '&run_ts=eq.' + q(ts) + '&part=not.like.' + q('feed:*')).then(function (rows) {
+      var h = hsOf().filter(function (x) { return x.run_ts === ts; })[0] || null, at = partsAtHead(rows, h);
+      if (at.newer && !again) return loadHeads().then(function () { return readRun(ts, true, dev); });   // W3-2: a push came in between: its head first
+      rows = at.rows;
+      var want = h && h.head && Array.isArray(h.head.parts) ? h.head.parts : null, parts = {};
       rows = (rows || []).filter(function (r) { return !want || want.indexOf(r.part) >= 0; });   // C3: only the parts the head names
       rows.forEach(function (r) { parts[r.part] = r.body; });
       Object.assign(sessionList, sessionLists(rows));
       var m = merge(parts);
-      if (m.limits_view) lastLimits = m.limits_view;
+      if (m.limits_view && mine) lastLimits = m.limits_view;
       delete m.budget; delete m.limits_view; delete m.config;   // config: GET /api/config reads it on its own
-      m.ts = m.ts || ts; m.at = h && h.head ? h.head.at || null : null; headAt[ts] = h ? h.seq : null;
+      m.ts = m.ts || ts; m.at = h && h.head ? h.head.at || null : null; if (mine) headAt[ts] = h ? h.seq : null;
       var hr = (h && h.head && h.head.run) || {};
-      if (!m.day_report && !hr.stopped && (offlineNow() || hr.unclosed)) {   // T7: not closed and nobody publishing: never Live
-        m.live = false; m.unclosed = true; m.offline = offlineNow();
+      if (!m.day_report && !hr.stopped && (offNow() || hr.unclosed)) {   // T7: not closed and nobody publishing: never Live
+        m.live = false; m.unclosed = true; m.offline = offNow();
         (m.sessions || []).forEach(function (x) { if (x && (x.state === 'running' || x.state === 'starting')) x.state = 'lost'; });
       }
       if (!rows.length) throw new Error('no data of this run on the web yet');
@@ -307,7 +411,7 @@
   function getJson(u) {
     return ready.then(function () {
       var m;
-      if (u === '/api/runs') return Promise.all([loadHeads(), loadDevices()]).then(function () { return runRows(heads, devices, Date.now()); });
+      if (u === '/api/runs') return Promise.all([loadHeads(), loadDevices()]).then(function () { return runRows(heads, devices, dbNow()); });
       if (u === '/api/budget') { var n = myHeads()[0]; return n ? household(n.run_ts, 'budget').then(function (b) { return b || {}; }) : Promise.resolve({}); }
       if (u === '/api/limits') return webConfig().then(function (c) { return c.limits; });
       if ((m = /^\/api\/runs\/([0-9a-z_-]+)\/feed\/([a-z0-9_-]+)(?:\?after=(-?\d+))?$/.exec(u))) return readFeed(m[1], m[2], m[3] ? Number(m[3]) : -1);
@@ -401,14 +505,16 @@
         lastList = list;
         if (head && lastSeq !== null && head.seq !== lastSeq) h.change();
         if (head) lastSeq = head.seq;
-        var silent = !d || !d.beat_at || Date.now() - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running';
+        var now = dbNow(), silent = !d || !d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running';
         var devSig = silent + '|' + !!(d && d.controls);   // the PC fell silent, came back or switched its controls: render the buttons again
         if (lastDev !== null && devSig !== lastDev) h.change();
         lastDev = devSig;
-        if (silent) h.error('No data from ' + (d ? d.label : 'the PC') + (d && d.beat_at ? ' for ' + Math.round((Date.now() - Date.parse(d.beat_at)) / 60000) + ' min' : '') + (offlineNow() ? ': device offline, its open runs are not closed' : '') + '. Buttons work again once the PC publishes (harness-web.js serve there).');
+        var fresh = freshness(d, head, now);
+        if (silent) h.error('No data from ' + (d ? d.label : 'the PC') + (d && d.beat_at ? ' for ' + Math.round((now - Date.parse(d.beat_at)) / 60000) + ' min' : '') + (offlineNow() ? ': device offline, its open runs are not closed' : '') + '. Buttons work again once the PC publishes (harness-web.js serve there).' + (fresh ? ' ' + fresh : ''));
+        else if (fresh) h.error(fresh);
         else h.open();
         if (!document.hidden) rpc('harness_view', { p_device: device }).catch(function () {});
-      }).catch(function (e) { h.error('The web copy cannot be read: ' + friendly(e)); }).then(function () {
+      }).catch(function (e) { h.error('The web copy cannot be read: ' + friendly(e) + (readAt != null ? ". The page's data is from " + hhmm(readAt) + '.' : '')); if (lastDev !== null && readAt != null && dbNow() - readAt > SILENT_MS) h.change(); }).then(function () {
         timer = setTimeout(tick, document.hidden ? POLL_HIDDEN_MS : POLL_MS);
       });
     };
@@ -418,16 +524,16 @@
 
   function can(action, s, extra) {
     if (action === 'limits') return me ? { ok: true } : { ok: false, why: 'sign in on the board' };   // db/041: the reader's own row
-    var why = verdict({ device: devices[device] || null, me: me, roles: roles, sessionList: sessionList, limits: lastLimits, now: Date.now() }, action, s, extra);
+    var why = verdict({ device: devices[device] || null, me: me, roles: roles, sessionList: sessionList, limits: lastLimits, now: dbNow(), readAt: readAt }, action, s, extra);
     return why ? { ok: false, why: why } : { ok: true };
   }
 
   // what the buttons depend on besides the session (the PC's beat, its controls switch): harness.js renders the open panel again when it changes
-  function stamp() { var d = devices[device]; return d ? [!d.beat_at || Date.now() - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running', !!d.controls, me].join('|') : ''; }
+  function stamp() { var d = devices[device], now = dbNow(); return d ? [!d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running', !!d.controls, me, readAt != null && now - readAt > SILENT_MS].join('|') : ''; }
 
   // HomeOS harness v2 T6: ai.result of the day's closed tasks and of one task, read with the reader's own sign-in (RLS: only lists they see),
   // so the Day report shows both devices' work. ITEM_RESULT names the columns; result is ai->result.
-  var ITEM_RESULT = 'id,num,title,list_id,status,completed_at,result:ai->result,card:ai->check->>card_body,check_at:ai->check->>at';
+  var ITEM_RESULT = 'id,num,title,list_id,status,completed_at,result:ai->result,acceptance:ai->acceptance,card:ai->check->>card_body,check_at:ai->check->>at';
   function listNames() { return rest('lists?select=id,name'); }
   function results(o) {
     var w = dayWindow(o && o.day);
@@ -441,11 +547,52 @@
   function taskResult(id) {
     if (!/^[0-9a-f-]{36}$/i.test(String(id || ''))) return Promise.resolve(null);
     return ready.then(function () { return Promise.all([rest('items?select=' + ITEM_RESULT + '&id=eq.' + q(id) + '&deleted_at=is.null'), listNames()]); })
-      .then(function (x) { var it = (x[0] || [])[0]; if (!it) return null; var name = ((x[1] || []).filter(function (l) { return l.id === it.list_id; })[0] || {}).name || '?'; return { id: it.id, ref: name + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result || null, card: it.card || null, status: it.status || null }; });
+      .then(function (x) { var it = (x[0] || [])[0]; if (!it) return null; var name = ((x[1] || []).filter(function (l) { return l.id === it.list_id; })[0] || {}).name || '?'; return { id: it.id, ref: name + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result || null, acceptance: it.acceptance || null, card: it.card || null, status: it.status || null }; });
+  }
+
+  // HomeOS W4-6: the open Delegate cards for "Waiting for you", read from the board with the reader's own sign-in (RLS: only lists they see),
+  // so a card raised on a PC that is silent now still shows. { loaded, rows: [{ id, gid, num, title, list_id, list_slug, list_name, status,
+  // delegate: ai->delegate, decision: details->decision, body_md }], error }. A database before db/046 has no gid: read again without it.
+  var CARD_COLS = 'id,gid,num,title,list_id,status,body_md,delegate:ai->delegate,decision:details->decision';
+  function cardRows(cols) {
+    return rest('items?select=' + cols + '&ai->delegate->>card=eq.true&ai->delegate->>returned_at=is.null&deleted_at=is.null&status=not.in.(done,cancelled)&order=updated_at.desc&limit=100');
+  }
+  function cards() {
+    return ready.then(function () {
+      return Promise.all([cardRows(CARD_COLS).catch(function (e) { if (e.code === '42703') return cardRows(CARD_COLS.replace('gid,', '')); throw e; }), rest('lists?select=id,slug,name')]);
+    }).then(function (x) {
+      var by = {};
+      (x[1] || []).forEach(function (l) { by[l.id] = l; });
+      return { loaded: true, rows: (x[0] || []).map(function (r) { var l = by[r.list_id] || {}; return Object.assign({}, r, { list_slug: l.slug || null, list_name: l.name || null }); }) };
+    }, function (e) { return { loaded: false, rows: [], error: friendly(e) }; });
   }
 
   // rpc and ready: the Configurations page (config.js) writes Autonomy, intake and budgets with this origin's sign-in through them
   // #207 opened(): the run this page shows, { device, label } (header, Runs mark, Configurations heading)
+  // HomeOS W4-10: every PC side by side: its row, its newest run and that run's model (read with the reader's own sign-in, so each list part
+  // is what this reader may see). [{ device, label, beat_at, silent, offline, opened, ts, model, error }], the opened run's PC first.
+  function devicesView() {
+    return ready.then(function () { return Promise.all([loadHeads(), loadDevices()]); }).then(function () {
+      var now = dbNow(), ids = Object.keys(devices);
+      heads.forEach(function (h) { if (ids.indexOf(h.device) < 0) ids.push(h.device); });
+      ids.sort(function (a, b) { return a === device ? -1 : b === device ? 1 : a.localeCompare(b); });
+      return Promise.all(ids.map(function (id) {
+        var hs = heads.filter(function (h) { return h.device === id; }).sort(byNewest), h = hs[0] || null, d = devices[id] || null;
+        var v = { device: id, label: (d || {}).label || id, beat_at: d ? d.beat_at : null, silent: !d || !d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running',
+          offline: deviceOffline(d, hs, now), opened: id === device, ts: h ? h.run_ts : null, model: null };
+        if (!h) return v;
+        return readRun(h.run_ts, false, id).then(function (m) { v.model = m; return v; }, function (e) { v.error = friendly(e); return v; });
+      }));
+    });
+  }
+  // HomeOS W4-8a: what the health sentence needs of the opened run's PC, on the database's clock
+  function fresh() {
+    var d = devices[device], h = myHeads()[0];
+    if (!d) return null;
+    var at = NaN; [d.last_push_at, h && h.updated_at].forEach(function (x) { var t = Date.parse(x); if (!isNaN(t) && (isNaN(at) || t > at)) at = t; });
+    var m = /^(\S+)\s/.exec(d.last_push_error || ''), now = dbNow();
+    return { at: isNaN(at) ? null : at, fail: d.last_push_error || null, fail_at: m ? Date.parse(m[1]) : null, silent: !d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running' };
+  }
   function opened() { return device ? { device: device, label: (devices[device] || {}).label || device } : null; }
-  W.HarnessTransport = { opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
+  W.HarnessTransport = { devicesView: devicesView, cards: cards, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();
