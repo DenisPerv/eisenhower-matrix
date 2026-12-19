@@ -914,12 +914,12 @@ function waitText(v){return v===WH?null:v}
 function syncHealth(){var p=$('health');if(!p)return;var f=TRX&&TRX.fresh?TRX.fresh():null,h=HD.healthLine({counts:D.counts,cards:WAIT.length,fresh:f,live:LIVE,hm:fm});p.textContent='';p.classList.toggle('bad',h.problems>0);p.classList.toggle('needs',h.needs>0);
   var i=h.text.indexOf(h.head);if(h.needs&&i===0){var m=h.head.match(/^(.*?)(\d+ needs? you)$/);if(m){if(m[1])p.appendChild(document.createTextNode(m[1]));var a=el('button','lk hneeds',m[2]);a.type='button';a.onclick=function(){opener=a;renderWaiting();var t=$('p-title');if(t)t.focus()};p.appendChild(a);p.appendChild(document.createTextNode(h.text.slice(h.head.length)));return}}p.textContent=h.text}
 function waitCount(){syncHealth();var n=$('n-wait'),b=$('nv-wait');if(!n)return;n.textContent=String(WAIT.length);b.classList.toggle('has',WAIT.length>0);b.setAttribute('aria-label','Waiting for you: '+WAIT.length+' open card'+(WAIT.length===1?'':'s'))}
-function loadWaiting(){var done=function(b){BOARDC=b;WAIT=HD.waitingCards(b,ESC);waitCount();if(state.view==='waiting')renderWaiting(true)};
+function loadWaiting(){var done=function(b){BOARDC=b;WAIT=HD.waitingCards(b,ESC);waitCount();if(state.view==='waiting'&&!ansBusy())renderWaiting(true)};
   if(TRX&&TRX.cards)TRX.cards().then(done,function(e){done({loaded:false,rows:[],error:String(e&&e.message||e)})});else done(null)}
 function wField(dl,k,v,node){if(v==null&&!node)return;dl.appendChild(el('dt',null,k));var dd=el('dd');if(node)dd.appendChild(node);else if(v===WH){dd.className='wh';dd.textContent='withheld: it looked like a card or ID number'}else dd.textContent=v;dl.appendChild(dd)}
 function wLine(cls,lead,v){if(v==null)return null;var p=el('p',cls);if(lead)p.appendChild(el('b',null,lead+' '));if(v===WH){p.appendChild(el('span','wh','withheld: it looked like a card or ID number'))}else p.appendChild(document.createTextNode(v));return p}
 function renderWaiting(keep){var sc=keep&&$('waitbody')?$('waitbody').scrollTop:0;var n=WAIT.length;
-  panelHead('Waiting for you',n?n+' open card'+(n===1?'':'s')+'. Answer each on the board; the task goes on once your answer is read.':'');var b=panelBody();b.id='waitbody';
+  panelHead('Waiting for you',n?n+' open card'+(n===1?'':'s')+'. '+(TRX&&TRX.answer?'Answer each here or on the board':'Answer each on the board')+'; the task goes on once your answer is read.':'');var b=panelBody();b.id='waitbody';
   if(BOARDC&&BOARDC.loaded===false)b.appendChild(el('p','sub wnote','The board could not be read'+(BOARDC.error?' ('+BOARDC.error+')':'')+': these are the cards of this run only.'));
   if(!n){b.appendChild(el('p','wempty','Nothing is waiting for you.'));b.appendChild(el('p','sub','A card shows here when an agent needs a decision, an access or a fact only you have.'));openPanel('waiting');return}
   WAIT.forEach(function(c,i){var a=el('article','wcard');a.id='wc'+i;
@@ -937,10 +937,45 @@ function renderWaiting(keep){var sc=keep&&$('waitbody')?$('waitbody').scrollTop:
     if(c.session)wField(dl,'Session',null,byName[c.session]?linkBtn(c.session,c.session):el('span',null,c.session));
     if(c.asked_at){var t=Date.parse(c.asked_at);wField(dl,'Asked',isFinite(t)?new Date(t).toLocaleString('en-GB',Object.assign({day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'},TZ)):c.asked_at)}
     if(c.stopped)wField(dl,'Stopped',c.stopped);a.appendChild(dl);
-    var acts=el('div','wacts');var go=el('a','btn primary','Answer on the board');go.href=c.gid?'/board/'+encodeURIComponent(c.gid):'/board/';go.target='_blank';go.rel='noopener';acts.appendChild(go);
+    var here=!!(TRX&&TRX.answerView&&c.source==='board'&&c.id);if(here){var box=el('div','wans');a.appendChild(box);fillAns(box,c)}
+    var acts=el('div','wacts');var go=el('a',here?'btn':'btn primary',here?'Open on the board':'Answer on the board');go.href=c.gid?'/board/'+encodeURIComponent(c.gid):'/board/';go.target='_blank';go.rel='noopener';acts.appendChild(go);
     var ei=c.esc?ESC.map(function(e){return e.key}).indexOf(c.esc):-1;if(ei>=0){var eb=el('button','btn','Its escalation in this run');eb.type='button';eb.onclick=function(){openEsc(ei)};acts.appendChild(eb)}
     if(c.source==='run')acts.appendChild(el('span','sub','from this run’s files; the board was not read'));a.appendChild(acts);b.appendChild(a)});
   openPanel('waiting');if(sc)b.scrollTop=sc}
+/* wave 5 #26: answer a Delegate card right here. The transport (TRX.answerView, answerCheck, answer) holds the rules, the board's own
+   (td-core): the same questions, plan question, Decline and one-answer-wins write; this page only draws them. A card with a withheld part,
+   or one with no answer place, links to the board instead. Drafts live in ANS by card id, so a refresh of the list keeps them */
+var ANS={};
+function ansBusy(){var a=document.activeElement;if(a&&a.closest&&a.closest('.wans')&&/^(INPUT|TEXTAREA)$/.test(a.tagName))return true;return Object.keys(ANS).some(function(k){return ANS[k].sending})}
+function fillAns(box,c){var row=((BOARDC&&BOARDC.rows)||[]).filter(function(r){return r.id===c.id})[0];if(!row)return;box.appendChild(el('p','sub','Reading the card\u2026'));
+  TRX.answerView(row).then(function(m){drawAns(box,c,row,m)},function(e){box.textContent='';box.appendChild(el('p','sub','The answer form could not load ('+String(e&&e.message||e)+'): answer on the board.'))})}
+function ansInput(st){return{answers:st.a,free:st.free,decline:st.decl?{reason:st.reason}:null}}
+function drawAns(box,c,row,m,focus){var st=ANS[c.id]||(ANS[c.id]={a:[],free:'',decl:false,reason:'',msg:null,sending:false});box.textContent='';
+  var msg=function(){if(st.msg){var p=el('p','wst '+(st.msg.ok?'ok':'bad'),st.msg.t);p.setAttribute('role','status');box.appendChild(p)}};
+  if(m.mode==='board'){box.appendChild(el('p','sub wans-why',m.why.charAt(0).toUpperCase()+m.why.slice(1)+'.'));var gb=box.parentNode&&box.parentNode.querySelector('.wacts a.btn');if(gb){gb.className='btn primary';gb.textContent='Answer on the board'}msg();return}
+  if(m.mode==='answered'){var d=el('p','wans-done');d.appendChild(el('b',null,'Answered: '));d.appendChild(document.createTextNode(m.text));box.appendChild(d);msg();return}
+  var uid='wa-'+String(c.id).replace(/[^a-z0-9]/gi,'').slice(-12);box.id=uid;var hd=el('h4',null,'Your answer');hd.id=uid+'-h';box.setAttribute('role','group');box.setAttribute('aria-labelledby',hd.id);box.appendChild(hd);
+  var redraw=function(f){drawAns(box,c,row,m,f)};
+  var send=function(value){if(st.sending)return;st.sending=true;st.msg={ok:true,t:'Sending\u2026'};redraw();
+    var inp=ansInput(st);if(value!=null)inp.value=value;
+    TRX.answer(row,inp).then(function(r){st.sending=false;st.msg={ok:!!r.ok,t:r.text};if(r.ok||r.meanwhile){st.a=[];st.free='';st.decl=false;st.reason='';loadWaiting()}redraw()},function(e){st.sending=false;st.msg={ok:false,t:'Not sent: '+String(e&&e.message||e)+'. Your answer is kept.'};redraw()})};
+  if(!st.decl){m.questions.forEach(function(q,i){var fs=el('fieldset','wqf'+(q.plan?' wqf-plan':''));var lg=el('legend',null,(m.own>1&&!q.plan?(i+1)+'. ':'')+q.q);fs.appendChild(lg);(q.more||[]).forEach(function(x){fs.appendChild(el('p','sub',x))});
+    var a=st.a[i]||(st.a[i]={pick:null,own:''}),nm=uid+'-q'+i;
+    var own=function(){var t=el('input','wown-t');t.type='text';t.maxLength=500;t.autocomplete='off';t.placeholder='Write your answer';t.value=a.own||'';t.id=nm+'-own';t.setAttribute('aria-label','Own answer to: '+q.q);t.oninput=function(){a.own=t.value;sync()};t.onkeydown=function(e){if(e.key==='Enter')e.preventDefault()};return t};
+    if(q.options&&q.options.length){var ch=el('div','wchips');q.options.forEach(function(op,k){var lb=el('label','wchip');var r=el('input');r.type='radio';r.name=nm;r.value=String(k);r.checked=a.pick===k;r.onchange=function(){var was=a.pick==='own';a.pick=k;if(was)redraw('[name="'+nm+'"][value="'+k+'"]');else sync()};lb.appendChild(r);var sp=el('span',null,op);if(k===q.recIndex)sp.appendChild(el('span','wrecb','Recommended'));lb.appendChild(sp);ch.appendChild(lb)});
+      var lo=el('label','wchip wown');var ro=el('input');ro.type='radio';ro.name=nm;ro.value='own';ro.checked=a.pick==='own';ro.onchange=function(){a.pick='own';redraw('#'+nm+'-own')};lo.appendChild(ro);lo.appendChild(el('span',null,(q.ownLetter||'Z')+') Own answer'));ch.appendChild(lo);if(a.pick==='own')ch.appendChild(own());fs.appendChild(ch)}
+    else fs.appendChild(own());box.appendChild(fs)});
+    if(m.free){var ft=el('textarea','wfree');ft.rows=3;ft.maxLength=2000;ft.id=uid+'-free';ft.setAttribute('aria-labelledby',hd.id);ft.placeholder='Write your answer';ft.value=st.free;ft.oninput=function(){st.free=ft.value;sync()};box.appendChild(ft)}}
+  var acts=el('div','wacts wans-acts'),hint=el('span','sub wans-hint');hint.id=uid+'-hint';
+  if(st.decl){var rl=el('label',null,'Reason (optional)');rl.htmlFor=uid+'-why';var rt=el('textarea','wfree');rt.id=uid+'-why';rt.rows=2;rt.maxLength=500;rt.value=st.reason;rt.oninput=function(){st.reason=rt.value};box.appendChild(rl);box.appendChild(rt);
+    var kp=el('button','btn','Keep the card');kp.type='button';kp.onclick=function(){st.decl=false;redraw('#'+uid+'-dec')};var go=el('button','btn bad',m.dec?'Decline card':'Send decline');go.type='button';go.disabled=st.sending;go.onclick=function(){send(0)};acts.appendChild(kp);acts.appendChild(go)}
+  else if(m.questions.length||m.free){var dc=el('button','btn','Decline');dc.type='button';dc.id=uid+'-dec';dc.onclick=function(){st.decl=true;redraw('#'+uid+'-why')};
+    var sb=el('button','btn primary',m.dec&&m.own?m.dec.label_1:'Send answer');sb.type='button';sb.id=uid+'-send';sb.setAttribute('aria-describedby',hint.id);sb.onclick=function(){send(1)};acts.appendChild(hint);acts.appendChild(dc);acts.appendChild(sb)}
+  else if(m.dec){var b0=el('button','btn',m.dec.label_0);b0.type='button';b0.onclick=function(){send(0)};var b1=el('button','btn primary',m.dec.label_1);b1.type='button';b1.id=uid+'-send';b1.onclick=function(){send(1)};acts.appendChild(b0);acts.appendChild(b1)}
+  box.appendChild(acts);msg();
+  function sync(){var sb=$(uid+'-send');if(!sb||!(m.questions.length||m.free))return;var err=TRX.answerCheck?TRX.answerCheck(row,Object.assign(ansInput(st),{value:1})):'';sb.disabled=!!err||st.sending;hint.textContent=err||'Ready to send.'}
+  sync();acts.querySelectorAll('button').forEach(function(b){if(st.sending)b.disabled=true});
+  if(focus){var f=box.querySelector(focus);if(f)f.focus()}}
 function clearClimb(){document.querySelectorAll('.esc[aria-current],.ecard[aria-current]').forEach(function(n){n.removeAttribute('aria-current')})}
 function climb(i){var e=ESC[i],from=e.t-20000,to=(e.td||e.t+110000)+80000;state.playing=false;if(from<state.t)rebuild(from);else advance(from,false);state.t=from;
   clearClimb();var c=$('esc'+i);if(c){c.setAttribute('aria-current','true');c.scrollIntoView({block:'nearest'})}var ec=$('ec'+i);if(ec){ec.setAttribute('aria-current','true');ec.scrollIntoView({block:'nearest'})}
