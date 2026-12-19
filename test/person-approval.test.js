@@ -12,7 +12,7 @@ const FIX = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'plan-ha
 const task = (notes, ai, status) => ({ id: 'i', notes, ai: ai === undefined ? null : ai, status: status || 'open', version: 3 });
 
 test('db/930 embeds exactly the fixture cases', () => {
-  const sql = fs.readFileSync(path.join(__dirname, '..', 'db', '930_selftest_person_approval.sql'), 'utf8');
+  const sql = fs.readFileSync(path.join(__dirname, '..', 'db', '930_selftest_person_approval.sql'), 'utf8').replace(/\r\n/g, '\n'); // a CRLF checkout (core.autocrlf)
   const m = sql.match(/-- cases:start[\s\S]*?-- cases:end/);
   assert.ok(m, 'markers present');
   assert.equal(m[0], casesBlock(FIX), 'run: node tools/plan-hash-cases-sql.mjs and paste the block into db/930');
