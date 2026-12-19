@@ -4785,8 +4785,16 @@ function savePrefsSoon() {
   clearTimeout(prefsTimer);
   prefsTimer = setTimeout(writePrefs, PREFS_DELAY_MS);
 }
-async function writePrefs() {
+// one write at a time: a write asked for while one is on its way runs after it, from the newest state (two read-merge-write rounds
+// before db/054 would otherwise race, the older one winning)
+let prefsBusy = null, prefsAgain = false;
+function writePrefs() {
   clearTimeout(prefsTimer);
+  if (prefsBusy) { prefsAgain = true; return prefsBusy; }
+  prefsBusy = (async () => { try { do { prefsAgain = false; await writePrefsOnce(); } while (prefsAgain); } finally { prefsBusy = null; } })();
+  return prefsBusy;
+}
+async function writePrefsOnce() {
   if (!me || !session || boot.gate) return;
   const text = prefsText();
   if (text === lastWritten) return;

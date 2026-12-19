@@ -958,8 +958,15 @@
       return prefs;
     }
     function savePrefsSoon() { if (!me) return; T.clearTimeout(prefsTimer); prefsTimer = T.setTimeout(writePrefs, PREFS_DELAY_MS); }
-    async function writePrefs() {
+    // web: writePrefs - one write at a time; one asked for meanwhile runs after it from the newest state
+    let prefsBusy = null, prefsAgain = false;
+    function writePrefs() {
       T.clearTimeout(prefsTimer);
+      if (prefsBusy) { prefsAgain = true; return prefsBusy; }
+      prefsBusy = (async () => { let r; try { do { prefsAgain = false; r = await writePrefsOnce(); } while (prefsAgain); } finally { prefsBusy = null; } return r; })();
+      return prefsBusy;
+    }
+    async function writePrefsOnce() {
       if (!me || !session) return { ok: true };
       const text = JSON.stringify(prefs);
       if (text === lastWritten) return { ok: true };

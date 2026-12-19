@@ -1111,3 +1111,22 @@ test('preferences core: prefsDiff names changed and removed keys only; mergePref
   assert.equal(C.noMergeRpc({ ok: false, status: 400, err: { code: 'PGRST202' } }), true);
   assert.equal(C.noMergeRpc({ ok: false, status: 403, err: { code: '42501' } }), false);
 });
+
+// before db/054 (read, merge, write): two writes asked for at once run one after the other, so neither undoes the other
+test('preferences: two writes at once (fallback before db/054) keep both changes', async () => {
+  let row = { version: 2, tagListOrderV: 2 };
+  const f = fakeSupabase([
+    ['GET', /^\/rest\/v1\/preferences/, () => [200, [{ prefs: JSON.parse(JSON.stringify(row)) }]]],
+    ['POST', /^\/rest\/v1\/preferences/, (m, body) => { row = body.prefs; return [201, undefined]; }],
+  ]);
+  const d = make(f);
+  await signIn(d, true);
+  assert.equal((await d.loadAll()).ok, true);
+  d.setPrefs({ theme: 'dark' });
+  const a = d.writePrefs();
+  d.setPrefs({ saveCloses: true });
+  const b = d.writePrefs();
+  await Promise.all([a, b]);
+  assert.equal(row.theme, 'dark');
+  assert.equal(row.saveCloses, true);
+});
