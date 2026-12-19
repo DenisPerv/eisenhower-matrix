@@ -1007,3 +1007,24 @@ test('db/033: a list cap above the overall cap comes back with the database text
   assert.equal(C.overallCapLine([{ scope: 'overall', period: 'month', cap_usd: '12.50' }]), 'Overall cap: $12.50 a month');
   assert.equal(C.overallCapLine([{ scope: 'overall', period: 'day', cap_usd: 5 }]), '', 'a day cap is not the monthly line');
 });
+
+test('W4-2: approvePlan sends approve_plan with the version shown, never offline; a refusal comes back in plain words', async () => {
+  const sent = [];
+  let reply = () => [200, { id: ITEM, version: 2 }];
+  const f = fakeSupabase([['POST', /^\/rest\/v1\/rpc\/approve_plan/, (m, body) => { sent.push(body); return reply(); }]]);
+  const d = make(f);
+  await signIn(d);
+  await d.loadAll();
+  const v = d.find(ITEM).version;
+  const ok = await d.approvePlan(ITEM);
+  assert.equal(ok.ok, true);
+  assert.deepEqual(sent.pop(), { p_id: ITEM, p_version: v });
+  reply = () => [409, { code: 'PT409', message: 'the task changed meanwhile (now version 9)' }];
+  const r = await d.approvePlan(ITEM);
+  assert.equal(r.ok, false); assert.match(r.text, /changed meanwhile/); sent.pop();
+  f.offline = true;
+  const off = await d.approvePlan(ITEM);
+  assert.equal(off.ok, false); assert.match(off.text, /Offline/);
+  assert.equal(sent.length, 0, 'nothing sent or queued offline');
+  assert.equal((await d.approvePlan('nope')).ok, false);
+});

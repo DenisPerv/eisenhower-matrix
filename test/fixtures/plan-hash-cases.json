@@ -1,0 +1,77 @@
+{
+ "about": "plan text cut and hash cases shared by HomeOS approve.js (planText, planHash), TasksDashboard core (planReadyOf) and db/930 (plan_text, plan_hash_hl). Generated from approve.js; a test in each repo checks its copy.",
+ "cases": [
+  {
+   "name": "ready line, appended result below",
+   "body": "## Plan\nstep 1\n\nType: implement\nPlan v1 ready for approval · plan-x-7 · 2026-12-19 10:00\n\n## Result\nlater",
+   "plan_text": "## Plan\nstep 1\n\nType: implement\nPlan v1 ready for approval · plan-x-7 · 2026-12-19 10:00",
+   "version": 1,
+   "hex": "5e9350c5879505b40e1bcdab6fd70bf27547812e823c4beb3eed0bd768988a4f",
+   "hl": "hllepjlgclonplglbkgehbcdabmfdngbfinlknohieoijckbebjeedgbdnmopooakf"
+  },
+  {
+   "name": "CRLF and trailing spaces",
+   "body": "## Plan  \r\nstep 1\t\r\n\r\nPlan v1 ready for approval · plan-x-7 · t   \r\n",
+   "plan_text": "## Plan\nstep 1\n\nPlan v1 ready for approval · plan-x-7 · t",
+   "version": 1,
+   "hex": "f55cdaa0825eacf351aae0c94b1496ccbcb3549070c3f513e0b8ecd68443dedc",
+   "hl": "hlfllcdaagoileacfjlhaaegcpkbhkpmccbcbjlkpgngcjflhjegboecdmokkjdedc"
+  },
+  {
+   "name": "plan v2 below v1",
+   "body": "## Plan\nv1\nPlan v1 ready for approval · s1 · t\nChanges needed (plan v1): more\n\n## Plan v2\nv2\nPlan v2 ready for approval · s2 · t\nApproved by Max · plan v2 · 2026-12-19 10:30",
+   "plan_text": "## Plan\nv1\nPlan v1 ready for approval · s1 · t\nChanges needed (plan v1): more\n\n## Plan v2\nv2\nPlan v2 ready for approval · s2 · t",
+   "version": 2,
+   "hex": "85a9699f05ef81649360824d0392bee20614de07cd58bdaf1c4eb2db71c31bba",
+   "hl": "hlolapmppfglefohmkpjmgoikdgjpibeeigmhkdegncdlobdafhckebidbnhcjhbba"
+  },
+  {
+   "name": "no ready line, approval line cuts",
+   "body": "## Plan\nstep\n\nApproved by master-1 · plan v1 · 2026-12-19 10:30\n## Result\nx",
+   "plan_text": "## Plan\nstep",
+   "version": 1,
+   "hex": "2efb576663ed5ecdb7556632a229440eb3c03aa4d935baf95a899aec8c681359",
+   "hl": "hliefblnmmmjedlecdbnllmmjiaiipkkgebjcgjaakdpjlbafplaoppaecocmohjlp"
+  },
+  {
+   "name": "no ready line, no approval: whole text",
+   "body": "  just a plan\nwith two lines  \n\n",
+   "plan_text": "just a plan\nwith two lines",
+   "version": 1,
+   "hex": "b0a613312a9ae92e0a4aa04b932e15fc24e3b6c6945123ff4da046a12beb0e5e",
+   "hl": "hlbgamhjjhiapaepiegakaagkbpjiehlfcikejbmcmpklhijffkdagkmahibebgele"
+  },
+  {
+   "name": "ready word boundary: readyX is not a ready line",
+   "body": "## Plan\nPlan v3 ready for approvalX\nmore",
+   "plan_text": "## Plan\nPlan v3 ready for approvalX\nmore",
+   "version": 1,
+   "hex": "0aa83cbf0f7211f5a62ecb2017fbf7fae113e94a648f7070c937b0da568c2c95",
+   "hl": "hlgaaojcbfgfnihhflamiecbighnfbfnfaehhjepkamkofngngcpjnbgdalmocicpl"
+  },
+  {
+   "name": "unicode text",
+   "body": "## План\nкрок 1 · ü\nPlan v4 ready for approval · plan-ü · t",
+   "plan_text": "## План\nкрок 1 · ü\nPlan v4 ready for approval · plan-ü · t",
+   "version": 4,
+   "hex": "b0b98d4459a9644bb8665a61984ff5555243d9a367283b0a7b0a30f4250ecb22",
+   "hl": "hlbgbpodkklpapmkkbbommlamhpokffllllikjdpajmniojbganbgajgfkilgecbii"
+  },
+  {
+   "name": "empty",
+   "body": "",
+   "plan_text": "",
+   "version": 1,
+   "hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+   "hl": "hlejbgckkipofchchkpafbfkcoppmfbpikinaekhekmkpbpjkcakplpphbnoliboll"
+  },
+  {
+   "name": "CR only line ends",
+   "body": "a\rb\rPlan v1 ready for approval\rafter",
+   "plan_text": "a\nb\nPlan v1 ready for approval",
+   "version": 1,
+   "hex": "5cb6ad3562e1e765ab2692188a20428af6059374eb8cadd903c4e73ddd25a219",
+   "hl": "hllcbmadjlmiehenmlabimpihooaigkioafmglpjnkebocaddpgjckenjdddilaihp"
+  }
+ ]
+}

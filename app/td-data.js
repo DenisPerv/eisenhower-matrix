@@ -1164,6 +1164,16 @@
       const now = (r.err.code === 'PT409' || r.err.code === '40001') ? (String(r.err.message).match(/now (\w+)/) || [])[1] || null : null;
       return { ok: false, err: r.err, now, network: r.err.kind === 'network' };
     }
+    // web: approvePlan (HomeOS W4-2, db/052): rpc/approve_plan with the version the sheet showed. Never queued: an approval offline would land
+    // on a plan read earlier. The database checks the person, the ready line and the version, cuts and hashes the plan; the row comes back by poll
+    async function approvePlan(id) {
+      const t = find(id);
+      if (!t) return { ok: false, text: 'This task is not loaded.' };
+      if (offline) return { ok: false, text: 'Offline: approve the plan when you are back online.' };
+      const r = await rpc('approve_plan', { p_id: id, p_version: t.version });
+      if (r.ok) { await poll(); return { ok: true, version: r.json && r.json.version }; }
+      return { ok: false, err: r.err, text: C.approvePlanError(r.err) };
+    }
     async function setAutonomy(kind, id, mode, expected) {
       const e = { uid: me && me.id, kind, id, mode, expected, at: nowDate().toISOString() };
       const r = offline ? { ok: false, network: true } : await sendAutonomy(e);
@@ -1220,7 +1230,7 @@
       return Object.assign({ ok: !errs.length, errs, capErr }, dir || {});
     }
     const api = {
-      setAutonomy, flushSettings, pendingAutonomy, listSettings, saveListSettings,
+      setAutonomy, approvePlan, flushSettings, pendingAutonomy, listSettings, saveListSettings,
       on, attach, syncState, config: CFG, configErrors: cfgRead.errors, core: C,
       // session
       start, startGoogle, finishGoogle, goSignin, signinPage, signOut, gate, requestAccess, accessRequest,

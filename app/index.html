@@ -1565,6 +1565,9 @@ function openTask(id, swap, draft) {
   const dqCls = dq && dq.cls ? ` <span class="badge" title="Class ${esc(dq.cls)}${dq.clsWord ? ': ' + esc(dq.clsWord) : ''}">${esc(dq.cls + (dq.clsWord ? ' · ' + dq.clsWord : ''))}</span>` : '';
   const decBtns = !dec || dq ? '' : [1, 0].map(v => `<button type="button" class="btn${v ? ' primary' : ''}" data-act="t-decide" data-v="${v}" aria-pressed="${dec.answer === v}"${decOn ? '' : ' disabled'}>${dec.answer === v ? '✓ ' : ''}${esc(v ? dec.label_1 : dec.label_0)}</button>`).join('');
   const decHtml = !dec && !dq ? '' : `<div class="field fdec" role="group" aria-labelledby="t-dec-l"><span class="flabel" id="t-dec-l">${dq ? 'Decision needed' : 'Decision'}${dqCls}</span>${dq ? '<div id="t-dq"></div>' : ''}${dec ? `<div class="fdec-b">${decBtns}${quadHtml}</div>` : ''}${decState ? `<p class="fdec-s" id="t-dec-s">${esc(decState)}</p>` : ''}</div>`;
+  /* web: openTask planHtml (HomeOS W4-2, db/052): Approve plan for a household person who may edit the task, a fallback when no master runs */
+  const planV = draft ? null : C.planReadyOf(t);
+  const planHtml = planV && !ro && me() && me().is_household ? `<div class="field fdec" role="group" aria-labelledby="t-pa-l"><span class="flabel" id="t-pa-l">Plan v${planV} ready</span><p class="hint">${esc(C.PLAN_APPROVE_HINT)}</p><p class="hint" id="t-pa-s" role="status" hidden></p><div class="fdec-b"><button type="button" class="btn primary" data-act="t-approve">Approve plan v${planV}</button></div></div>` : '';
   /* the sheet draws cardLayout.zones.task (web: the task window's sections): C.taskLayoutView gives the sections in order, each section's
      cells stacked into one column here. A block this page has no field for (format) is skipped; a hidden block, or a field the layout does not
      place, is still rendered inside a hidden box, so Save keeps its value. Tags: one block per tag list (tl:<id>), starred lists first */
@@ -1576,7 +1579,7 @@ function openTask(id, swap, draft) {
     close: '<label class="fclose' + (doneOn ? '' : ' off') + '"' + (doneOn ? '' : ' title="' + esc(doneWhy) + '"') + '><input type="checkbox" class="tdone" id="t-done" style="margin:0"' + (doneOn ? '' : ' disabled aria-describedby="t-done-why"' + (t.status === 'done' ? ' checked' : '')) + '><span>Done</span>' + (doneOn ? '' : '<small class="why" id="t-done-why">' + esc(doneWhy) + '</small>') + '</label>',
     id: info ? `<p class="info fid">${info}</p>` : '',
     autonomy: `${autoRowHtml(t)}`,
-    decision: `${decHtml}`,
+    decision: `${decHtml}${planHtml}`,
     description: `<div class="field"><span class="flabel" id="t-desc-l">Description</span>
       ${tb ? `<div class="fbar">${tb}</div>` : ''}
       ${readHtml}
@@ -2233,6 +2236,17 @@ document.addEventListener('click', async e => {
     case 't-dq-keep': if (TS && TS.dq) { TS.dq.declining = false; drawDq('[data-act="t-dq-decline"]'); } break;
     case 't-dq-go': sendDq(0); break;
     case 't-dq-send': sendDq(1); break;
+    case 't-approve': {
+      /* web: the #fpa-go click. Unsaved changes come first: the approval changes the task */
+      if (!TS || TS.ro) break;
+      const s0 = $('#t-pa-s'); s0.hidden = false;
+      if (dirty()) { s0.textContent = 'Save or discard your changes first: approving changes the task.'; break; }
+      b.disabled = true; s0.textContent = 'Approving…';
+      const r = await D.approvePlan(TS.id);
+      if (!r.ok) { b.disabled = false; s0.textContent = r.text; break; }
+      resetPicker('t'); TS = null; closeDlg('dlg-task'); renderAll(); toast('Plan approved.');
+      break;
+    }
     case 't-decide': {
       /* the answer with every other change of the sheet in one versioned write, then close with Undo (web: the [data-dec] click) */
       if (!TS || TS.ro) break; const st = TS;
