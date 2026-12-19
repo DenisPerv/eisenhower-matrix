@@ -130,3 +130,13 @@ test('nothing in the published set or the scripts names a household path', () =>
     assert.doesNotMatch(fs.readFileSync(path.join(folder, n), 'utf8'), /D:\\Claude|HomeOS-TasksBoardHarness|maximdenisuk|Anastasiia/, n);
   }
 });
+
+test('W4-3: a session that ran on another device is refused with where it ran; a held task names its device', async () => {
+  const H = await load();
+  const other = H.refusal({ ...ok, host: 'LAPTOP-1', lease: { held: false, sessionHost: 'MDENYSIUK-PERS' } });
+  assert.equal(other.exit, H.EXIT.missing);
+  assert.match(other.text, /ran on MDENYSIUK-PERS, not on this PC \(LAPTOP-1\)/);
+  assert.equal(H.refusal({ ...ok, host: 'mdenysiuk-pers', lease: { held: false, sessionHost: 'MDENYSIUK-PERS' } }), null, 'the same PC, any case');
+  assert.equal(H.refusal({ ...ok, host: 'LAPTOP-1', lease: { held: false } }), null, 'no host recorded: not refused');
+  assert.match(H.refusal({ ...ok, lease: { held: true, holder: 'do-x', until: 'later', host: 'LAPTOP-1' } }).text, /held by do-x on LAPTOP-1/);
+});

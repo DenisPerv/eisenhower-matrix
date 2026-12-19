@@ -218,3 +218,124 @@ test('D95: a task accepted and waiting for its deploy', () => {
   assert.match(C.doneBlock(t), /closes by itself once its deploy has passed/);
   assert.equal(C.awaitingDeploy({ status: 'done', ai: { deploy: { state: 'done' } } }), false);
 });
+
+// W4-1 (card contract C9, C10): the decision block from ai.delegate; test/fixtures/delegate-contract.json is a full contract
+import { readFileSync } from 'node:fs';
+const DCON = JSON.parse(readFileSync(new URL('./fixtures/delegate-contract.json', import.meta.url), 'utf8')).delegate;
+
+test('delegateView: a full contract in the order of the block, the named fields only', () => {
+  const v = C.delegateView({ ai: { delegate: Object.assign({ secret_extra: 'x' }, DCON) } });
+  assert.equal(v.cannot, 'Publish the release: the deploy needs the Cloudflare account.', 'the label says Cannot once');
+  assert.equal(v.reason, DCON.reason);
+  assert.equal(v.summary, DCON.summary);
+  assert.deepEqual(v.facts, DCON.facts);
+  assert.equal(v.tried.length, 2);
+  assert.equal(C.dvTriedLine(v.tried[0]), 'deploy: wrangler pages deploy → exit 1 (Authentication error [code: 10000])');
+  assert.equal(C.dvTriedLine(v.tried[1]), 'token: read CLOUDFLARE_API_TOKEN → missing');
+  assert.deepEqual(v.need.map(n => n.label), ['Who', 'Account or organisation', 'Role or permission']);
+  assert.equal(v.blocker, 'access');
+  assert.match(v.blockerWord, /account or permission/);
+  assert.equal(v.host, 'MDENYSIUK-PERS');
+  assert.equal(v.at, DCON.at);
+  assert.deepEqual(v.why, { rule: 'e0-deploy', mode: 'guided', source: 'list' });
+  assert.deepEqual(v.options.map(o => [o.id, o.doneBy, !!o.warn]), [['A', 'person', true], ['B', 'board', false], ['C', 'harness', false]]);
+  assert.match(v.options[0].warn, /your own sign-in or account/);
+  assert.equal(v.options[0].effect, 'the next run deploys');
+  assert.equal(JSON.stringify(v).includes('secret_extra'), false, 'only named fields');
+});
+
+test('delegateView: a person-hands option without access is warned harder; an old card is null; missing fields are empty', () => {
+  const v = C.delegateView({ ai: { delegate: Object.assign({}, DCON, { blocker: 'policy' }) } });
+  assert.match(v.options[0].warn, /blocker is policy: a person's hands are meant only for access/);
+  // an older card (before the contract): question and reason only; the window keeps parsing the card text
+  assert.equal(C.delegateView({ ai: { delegate: { card: true, question: '1. Which?', reason: 'stuck' } } }), null);
+  assert.equal(C.delegateView({ ai: null }), null);
+  assert.equal(C.delegateView(null), null);
+  const m = C.delegateView({ ai: { delegate: { cannot: 'Cannot read the file.', options: [{ label: 'A) Retry' }, { nope: 1 }, 'B) text'] } } });
+  assert.deepEqual([m.summary, m.facts, m.tried, m.need, m.host, m.at, m.blocker], ['', [], [], [], '', '', '']);
+  assert.deepEqual(m.options.map(o => [o.label, o.doneBy, o.warn]), [['A) Retry', '', '']]);
+  assert.equal(C.delegateView({ ai: { delegate: { blocker: 'bogus', cannot: 'x' } } }).blocker, '', 'unknown blocker dropped');
+});
+
+test('dvOptionFor: the contract option behind an answer chip, by letter or label', () => {
+  const v = C.delegateView({ ai: { delegate: DCON } });
+  assert.equal(C.dvOptionFor(v, 'A) Add the token').id, 'A');
+  assert.equal(C.dvOptionFor(v, 'C: retry later').id, 'C');
+  assert.equal(C.dvOptionFor(v, 'B) Skip the deploy this time').doneBy, 'board');
+  assert.equal(C.dvOptionFor(v, 'Z) nothing'), null);
+  assert.equal(C.dvOptionFor(null, 'A) x'), null);
+});
+
+test('the web window and the phone sheet draw the W4-1 block from C.delegateView, Facts open', () => {
+  const web = readFileSync(new URL('../TasksDashboard.html', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+  for (const [name, src] of [['web', web], ['app', app]]) {
+    assert.match(src, /C\.delegateView\(t\)/, name);
+    assert.match(src, /<summary>What the task is<\/summary>/, name);
+    assert.match(src, /open><summary>Facts<\/summary>/, name);
+    assert.match(src, /Asked from /, name);
+    assert.match(src, /Why it asked/, name);
+    assert.match(src, /dv-warn/, name);
+  }
+});
+
+test('W4-1b lastRunMode: the newest session entry when it ran as another mode than set; lastRunText', () => {
+  const ss = [
+    { name: 'do-a-1', at: '2026-12-19T08:00:00Z', effective: 'ai_brain', host: 'LAPTOP' },
+    { name: 'do-a-2', at: '2026-12-19T10:00:00Z', effective: 'guided', why: 'AI Brain was not set by a household person: Guided', host: 'MDENYSIUK-PERS' },
+    { name: 'plan-a', at: '2026-12-19T09:00:00Z', effective: 'ai_brain' }
+  ];
+  const r = C.lastRunMode({ ai: { sessions: ss } }, 'ai_brain');
+  assert.deepEqual([r.mode, r.name, r.host, r.session], ['guided', 'Mixed', 'MDENYSIUK-PERS', 'do-a-2']);
+  assert.equal(C.lastRunText(r, '2026-12-19 10:00'), 'last run: Mixed · AI Brain was not set by a household person: Guided · MDENYSIUK-PERS · 2026-12-19 10:00');
+  assert.equal(C.lastRunMode({ ai: { sessions: ss } }, 'guided'), null, 'the same as set: nothing');
+  assert.equal(C.lastRunMode({ ai: { sessions: [{ name: 'old', at: '2026-12-20T00:00:00Z' }].concat(ss) } }, 'ai_brain'), null, 'the newest has no effective: nothing');
+  assert.equal(C.lastRunMode({ ai: { sessions: [{ at: 'x', effective: 'guided', why: ['a', 'b', 3] }] } }, 'ai_brain').why, 'a; b');
+  assert.equal(C.lastRunMode({ ai: {} }, 'ai_brain'), null);
+  assert.equal(C.lastRunMode(null, 'ai_brain'), null);
+  assert.equal(C.lastRunText(null, 'x'), '');
+  const web = readFileSync(new URL('../TasksDashboard.html', import.meta.url), 'utf8'), app = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+  assert.match(web, /C\.lastRunMode\(t, C\.autonomyOf\(t, ctx\)\.mode\)/);
+  assert.match(app, /C\.lastRunMode\(t, C\.autonomyOf\(t, autoCtx\(t\)\)\.mode\)/);
+});
+
+test('W4-3 leaseView, leaseWarn and the host on continueLink', () => {
+  const NOWMS = Date.parse('2026-12-19T10:00:00Z');
+  const lease = (o = {}) => ({ status: 'open', ai: { lease: Object.assign({ holder: 'do-tasks-3', until: '2026-12-19T10:30:00Z', host: 'MDENYSIUK-PERS', claimed_at: '2026-12-19T09:30:00Z', beat_at: '2026-12-19T09:52:00Z' }, o) } });
+  const v = C.leaseView(lease(), NOWMS);
+  assert.deepEqual([v.holder, v.host, v.ageMin, v.stale, v.chip], ['do-tasks-3', 'MDENYSIUK-PERS', 8, false, 'do-tasks-3 · MDENYSIUK-PERS']);
+  assert.equal(v.line, 'Held by do-tasks-3 on MDENYSIUK-PERS · beat 8 min ago');
+  assert.equal(C.leaseWarn(lease(), NOWMS, 'move it'), 'An agent on MDENYSIUK-PERS holds this task (do-tasks-3): move it anyway?');
+  // within the 5 minutes' grace still held; after it stale, and a stale lease asks nothing
+  assert.equal(C.leaseView(lease({ until: '2026-12-19T09:57:00Z' }), NOWMS).stale, false);
+  const st = C.leaseView(lease({ until: '2026-12-19T09:50:00Z' }), NOWMS);
+  assert.equal(st.stale, true); assert.match(st.chip, /^stale · /); assert.match(st.line, /^Stale: .* its lease ran out/);
+  assert.equal(C.leaseWarn(lease({ until: '2026-12-19T09:50:00Z' }), NOWMS), '');
+  assert.equal(C.leaseView(lease({ beat_at: undefined }), NOWMS).ageMin, 30, 'no beat yet: the claim time');
+  assert.equal(C.leaseView({ status: 'done', ai: lease().ai }, NOWMS), null, 'closed');
+  assert.equal(C.leaseView({ status: 'open', ai: {} }, NOWMS), null, 'released');
+  assert.equal(C.leaseWarn(null, NOWMS), '');
+  const sid = '5168303d-609e-4627-bad9-78d02d71674a';
+  const c = C.continueLink({ num: 3, ai: { sessions: [{ role: 'do', session_id: sid, host: 'LAPTOP-1' }] } }, 'tasks');
+  assert.equal(c.host, 'LAPTOP-1'); assert.equal(c.ranOn, 'ran on LAPTOP-1');
+  assert.equal(C.continueLink({ num: 3, ai: { sessions: [{ role: 'do', session_id: sid }] } }, 'tasks').ranOn, '');
+  const web = readFileSync(new URL('../TasksDashboard.html', import.meta.url), 'utf8'), app = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+  for (const v2 of ["'move it'", "'complete it'", "'cancel it'"]) { assert.ok(web.includes(v2), 'web ' + v2); assert.ok(app.includes(v2), 'app ' + v2); }
+  assert.match(web, /C\.leaseView\(t, Date\.now\(\)\)/); assert.match(app, /C\.leaseView\(t, Date\.now\(\)\)/);
+});
+
+test('W4-5b originOf: the origin line of an agent-made child or repair task; null for a task a person made', () => {
+  const kid = { ai: { origin: { child: true, parent_gid: '1000', parent_id: 'p', reason: 'decomposition', key: 'collector', by: 'plan-l-1', at: '2026-12-18T10:00:00Z' } } };
+  assert.equal(C.originOf(kid).line, 'made by plan-l-1 · reason decomposition · from #1000');
+  assert.equal(C.originOf({ ai: { origin: Object.assign({}, kid.ai.origin, { plan_version: 2 }) } }).line, 'made by plan-l-1 · reason decomposition · from plan v2 of #1000');
+  const rep = C.originOf({ ai: { origin: { parent_gid: '9610', reason: 'blocker', session: 'mother-homeos-voice-satellites' } } });
+  assert.equal(rep.line, 'made by mother-homeos-voice-satellites · reason blocker · from #9610');
+  assert.equal(rep.child, false);
+  assert.equal(C.originOf({ ai: { origin: { parent_gid: 'x;y' } } }), null, 'a bad gid and no reason');
+  assert.equal(C.originOf({ ai: {} }), null);
+  assert.equal(C.originOf(null), null);
+  const web = readFileSync(new URL('../TasksDashboard.html', import.meta.url), 'utf8'), app = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+  assert.match(web, /role === 'child' \? C\.originOf\(x\)/, 'the reason chip in the subtask list');
+  assert.match(web, /g && g\.depth \? C\.originOf\(t\)/, 'the reason on a grouped child card');
+  assert.match(web, /forigin/); assert.match(app, /forigin/);
+});
