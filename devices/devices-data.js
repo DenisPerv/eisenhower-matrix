@@ -251,14 +251,24 @@
     return /\)$/.test(m.label) ? m.label.slice(0, -1) + ', ' + m.unit + ')' : m.label + ' (' + m.unit + ')';
   }
 
-  // ---------- Statistics builder (2026-12-18) ----------
+  // ---------- Statistics builder (2026-12-18; one line per device, devices-stats 2026-12-19) ----------
+  // every preset draws one line per device: an average of several devices hides what each one does
   var PRESETS = {
-    comfort: { label: 'Room comfort', metrics: ['temperature_c', 'setpoint_c', 'humidity_pct'], pick: 'room', agg: 'avg', compare: 'room' },
-    heating: { label: 'Heating effort', metrics: ['valve_pct'], pick: 'type', types: ['heater'], agg: 'avg', compare: 'room' },
-    air: { label: 'Air quality', metrics: ['co2_ppm', 'voc_ppm', 'ch2o_mg_m3'], pick: 'type', agg: 'avg', compare: 'device' },
-    energy: { label: 'Energy', metrics: ['energy_kwh'], pick: 'type', types: ['plug_metering', 'plug_switch'], agg: 'sum', bucket: 'day', compare: 'device' }
+    comfort: { label: 'Room comfort', metrics: ['temperature_c', 'setpoint_c', 'humidity_pct'], pick: 'device', agg: 'avg', compare: 'device' },
+    heating: { label: 'Heating effort', metrics: ['valve_pct'], pick: 'device', types: ['heater'], agg: 'avg', compare: 'device' },
+    air: { label: 'Air quality', metrics: ['co2_ppm', 'voc_ppm', 'ch2o_mg_m3'], pick: 'device', agg: 'avg', compare: 'device' },
+    energy: { label: 'Energy', metrics: ['energy_kwh'], pick: 'device', types: ['plug_metering', 'plug_switch'], agg: 'sum', bucket: 'day', compare: 'device' }
   };
-  var AGGS = ['avg', 'min', 'max', 'sum'], BUCKETS = ['auto', 'hour', 'day', 'week', 'month'], COMPARES = ['room', 'device', 'none'];
+  // compare = what one line is: each device, the average of a room or a type, or one average of everything chosen
+  var AGGS = ['avg', 'min', 'max', 'sum'], BUCKETS = ['auto', 'hour', 'day', 'week', 'month'], COMPARES = ['device', 'room', 'type', 'none'];
+  var COLOURS = 8;
+  // do any of these devices have a room? (Tuya gives none; rooms come from the collector's config.json devices{})
+  function hasRooms(devs) { return (devs || []).some(function (x) { return !!x.room; }); }
+  // a device's colour 1..COLOURS: its place among the active devices by id, so it is the same on every chart and every selection
+  function deviceColour(devices, id) {
+    var ids = (devices || []).filter(function (x) { return x.active !== false; }).map(function (x) { return x.id; }).sort(function (a, b) { return a - b; });
+    var i = ids.indexOf(id); return (i < 0 ? 0 : i) % COLOURS + 1;
+  }
   var BRANGES = { day: D, week: 7 * D, month: 30 * D, year: 365 * D };
   // the metrics that have any row, in METRIC order
   function availableMetrics(d) {
@@ -291,6 +301,10 @@
     };
     if (!out.metrics.length) out.metrics = def.metrics;
     if (!sel.devices) out.devices = def.devices;
+    // grouping by room is meaningless without rooms: every device would fall into one "No room" average
+    var chosen = (d.devices || []).filter(function (x) { return out.devices.indexOf(x.id) >= 0; });
+    if (out.compare === 'room' && !hasRooms(chosen)) out.compare = 'device';
+    if (out.pick === 'room' && !hasRooms(d.devices)) out.pick = 'device';
     return out;
   }
   // the period of a selection: { from, to }; custom from/to are Lisbon dates "YYYY-MM-DD" (to inclusive)
@@ -323,7 +337,7 @@
     toHourly(raw).forEach(function (h) { if (!out[h.hour]) out[h.hour] = { mean: h.mean, min: h.min, max: h.max, delta: h.energy_delta }; });
     return out;
   }
-  function groupKey(dev, compare) { return compare === 'room' ? roomLabel(dev.room) : compare === 'device' ? dev.name : 'All selected'; }
+  function groupKey(dev, compare) { return compare === 'room' ? roomLabel(dev.room) : compare === 'type' ? typeLabel(dev.type) : compare === 'device' ? dev.name : 'All selected'; }
   // one value of an hour for an aggregation: energy counts its increase; sum of others adds the means
   function hourVal(h, metric, agg) { return metric === 'energy_kwh' ? (h.delta == null ? null : Math.max(0, h.delta)) : agg === 'min' ? h.min : agg === 'max' ? h.max : h.mean; }
   function combine(vals, agg) {
@@ -334,41 +348,89 @@
     return vals.reduce(function (a, b) { return a + b; }, 0) / vals.length;
   }
   /* The builder's result for a selection:
-     { from, to, bucket, lines: [{ metric, group, label, unit, step, segments: [[{ t, v }]] }], summary: [{ metric, current, avg, min, max, prev, change, n }] }
-     agg applies within a bucket across the hours and the devices of a group; energy is always a sum of increases. */
+     { from, to, bucket, step, compare, lines: [{ metric, group, label, unit, step, colour, deviceId, target, segments: [[{ t, v }]] }],
+       summary: [{ metric, total, rows: [{ group, colour, deviceId, current, avg, min, max, prev, change, n }], all: { current, avg, min, max, prev, change, n } }] }
+     One line per device (compare 'device'), per room or type average ('room', 'type'), or one average ('none'). Colours follow the device
+     (deviceColour), or the group's place for room/type/none lines. agg applies within a bucket across the hours (and the devices of a
+     group); energy is always a sum of increases. The summary has one row per line, never a mix of devices unless the line is one. */
   function aggregate(d, sel, now) {
     var per = period(sel, d, now), span = per.to - per.from, b = sel.bucket && sel.bucket !== 'auto' ? sel.bucket : autoBucket(span);
     var devs = (d.devices || []).filter(function (x) { return (sel.devices || []).indexOf(x.id) >= 0; });
-    var lines = [], summary = [];
+    var compare = COMPARES.indexOf(sel.compare) >= 0 ? sel.compare : 'device';
+    var lines = [], summary = [], groupOrder = [];
     (sel.metrics || []).forEach(function (metric) {
-      var agg = metric === 'energy_kwh' ? 'sum' : sel.agg, info = metricInfo(metric), groups = {}, all = [], prevAll = [], latestVals = [];
+      var total = metric === 'energy_kwh', agg = total ? 'sum' : sel.agg, info = metricInfo(metric), groups = {}, all = [], prevAll = [], latestAll = [];
       devs.forEach(function (dev) {
         var hv = hourValues(d, dev.id, metric), keys = Object.keys(hv);
         if (!keys.length) return;
-        var g = groupKey(dev, sel.compare), G = groups[g] = groups[g] || {};
+        var g = groupKey(dev, compare), G = groups[g] = groups[g] || { b: {}, all: [], prev: [], latest: [], devs: [] };
+        G.devs.push(dev.id);
         keys.forEach(function (k) {
           var t = Number(k), v = hourVal(hv[k], metric, agg);
           if (v == null || isNaN(v)) return;
-          if (t >= per.from - H && t < per.to) {
-            var bs = bucketStart(t, b); (G[bs] = G[bs] || []).push(v); all.push(v);
-          } else if (t >= per.from - span && t < per.from) prevAll.push(v);
+          if (t >= per.from - H && t < per.to) { var bs = bucketStart(t, b); (G.b[bs] = G.b[bs] || []).push(v); G.all.push(v); all.push(v); }
+          else if (t >= per.from - span && t < per.from) { G.prev.push(v); prevAll.push(v); }
         });
         var last = latest(d.readings, dev.id)[metric];
-        if (last) latestVals.push(last.value);
+        if (last) { G.latest.push(last.value); latestAll.push(last.value); }
       });
-      Object.keys(groups).sort().forEach(function (g) {
-        var pts = Object.keys(groups[g]).map(function (k) { return { t: Number(k) + (b === 'hour' ? 0 : BUCKET_MS[b] / 2), v: combine(groups[g][k], agg === 'sum' && metric !== 'energy_kwh' ? 'avg' : agg) }; })
-          .filter(function (p) { return p.v != null && p.t >= per.from && p.t <= per.to; }).sort(function (x, y) { return x.t - y.t; });
-        if (metric === 'energy_kwh') pts = Object.keys(groups[g]).map(function (k) { return { t: Number(k) + (b === 'hour' ? 0 : BUCKET_MS[b] / 2), v: combine(groups[g][k], 'sum') }; }).sort(function (x, y) { return x.t - y.t; });
-        lines.push({ metric: metric, group: g, label: info.label + (sel.compare === 'none' ? '' : ' · ' + g), unit: info.unit, step: BUCKET_MS[b], segments: segments(pts, BUCKET_MS[b], b === 'month' ? 1.2 : 1.5) });
+      var rows = [], names = Object.keys(groups).sort(function (x, y) { return x.localeCompare(y); });
+      names.forEach(function (g) {
+        var G = groups[g], single = compare === 'device' && G.devs.length === 1;
+        if (!single && groupOrder.indexOf(g) < 0) groupOrder.push(g);
+        var colour = single ? deviceColour(d.devices, G.devs[0]) : groupOrder.indexOf(g) % COLOURS + 1;
+        var pts = Object.keys(G.b).map(function (k) { return { t: Number(k) + (b === 'hour' ? 0 : BUCKET_MS[b] / 2), v: combine(G.b[k], total ? 'sum' : agg === 'sum' ? 'avg' : agg) }; })
+          .filter(function (p) { return p.v != null && (total || (p.t >= per.from && p.t <= per.to)); }).sort(function (x, y) { return x.t - y.t; });
+        lines.push({ metric: metric, group: g, label: compare === 'none' ? info.label : g, unit: info.unit, step: BUCKET_MS[b], colour: colour,
+          deviceId: single ? G.devs[0] : null, devices: G.devs.slice(), target: TARGET_METRICS.indexOf(metric) >= 0, segments: segments(pts, BUCKET_MS[b], b === 'month' ? 1.2 : 1.5) });
+        rows.push(stats(G.all, G.prev, G.latest, total, { group: g, colour: colour, deviceId: single ? G.devs[0] : null }));
       });
-      var total = metric === 'energy_kwh';
-      var cur = latestVals.length ? (total ? null : combine(latestVals, 'avg')) : null;
-      var avg = all.length ? combine(all, total ? 'sum' : 'avg') : null, prev = prevAll.length ? combine(prevAll, total ? 'sum' : 'avg') : null;
-      summary.push({ metric: metric, total: total, current: cur, avg: avg, min: all.length && !total ? Math.min.apply(null, all) : null, max: all.length && !total ? Math.max.apply(null, all) : null,
-        prev: prev, change: avg != null && prev != null ? avg - prev : null, n: all.length });
+      summary.push({ metric: metric, total: total, rows: rows, all: stats(all, prevAll, latestAll, total, { group: 'All' }) });
     });
-    return { from: per.from, to: per.to, bucket: b, lines: lines, summary: summary };
+    return { from: per.from, to: per.to, bucket: b, step: BUCKET_MS[b], compare: compare, lines: lines, summary: summary };
+  }
+  // the numbers of one summary row: now (mean of the latest values), average, lowest, highest, previous period and its change; energy: totals
+  function stats(vals, prevVals, latestVals, total, o) {
+    o.total = total; o.n = vals.length;
+    o.current = latestVals.length && !total ? combine(latestVals, 'avg') : null;
+    o.avg = vals.length ? combine(vals, total ? 'sum' : 'avg') : null;
+    o.prev = prevVals.length ? combine(prevVals, total ? 'sum' : 'avg') : null;
+    o.min = vals.length && !total ? Math.min.apply(null, vals) : null;
+    o.max = vals.length && !total ? Math.max.apply(null, vals) : null;
+    o.change = o.avg != null && o.prev != null ? o.avg - o.prev : null;
+    return o;
+  }
+  /* charts of a result: one per value (small multiples on the same time axis; different values never share an axis).
+     A target (setpoint) joins the temperature chart, dashed in its device's colour; alone it gets its own chart. [{ unit, metrics, lines }] */
+  function chartsByMetric(res) {
+    var by = {}, order = [], hasTemp = res.lines.some(function (l) { return l.metric === 'temperature_c'; });
+    res.lines.forEach(function (l) {
+      var k = l.target && hasTemp ? 'temperature_c' : l.metric;
+      if (!by[k]) { by[k] = { unit: l.unit, metrics: [], lines: [] }; order.push(k); }
+      if (by[k].metrics.indexOf(l.metric) < 0) by[k].metrics.push(l.metric);
+      by[k].lines.push(l);
+    });
+    return order.map(function (k) { var c = by[k]; c.lines.sort(function (a, b) { return a.group.localeCompare(b.group) || a.target - b.target; }); return c; });
+  }
+  /* the spans where none of the lines has data (the whole collector was off), longer than factor x step, inside [from, to]:
+     [{ from, to }]. Gaps of one device alone are breaks in its line, not a span. */
+  function noDataSpans(lines, step, from, to, factor) {
+    var ts = [], f = factor || 1.5;
+    (lines || []).forEach(function (l) { l.segments.forEach(function (sg) { sg.forEach(function (p) { ts.push(p.t); }); }); });
+    ts.sort(function (a, b) { return a - b; });
+    var out = [];
+    for (var i = 1; i < ts.length; i++) if (ts[i] - ts[i - 1] > f * step) out.push({ from: Math.max(from, ts[i - 1]), to: Math.min(to, ts[i]) });
+    return out;
+  }
+  // every line's value at (or nearest to, within half a step) time t: [{ line, v, t }] sorted by value, highest first
+  function valuesAt(lines, t, step) {
+    var out = [];
+    (lines || []).forEach(function (l) {
+      var best = null, bd = Infinity;
+      l.segments.forEach(function (sg) { sg.forEach(function (p) { var dd = Math.abs(p.t - t); if (dd < bd) { bd = dd; best = p; } }); });
+      if (best && bd <= (step || H) / 2 + 1) out.push({ line: l, v: best.v, t: best.t });
+    });
+    return out.sort(function (a, b) { return b.v - a.v; });
   }
   // charts of a result: one per unit and size (small multiples; ppm of CO₂ and of VOC differ 1000x); [{ unit, metrics, lines }]
   function chartsByUnit(res) {
@@ -558,7 +620,7 @@
     validateCommand: validateCommand, commandFinal: commandFinal, heatmap: heatmap,
     allBucket: allBucket, timeTicks: timeTicks, heading: heading, PRESETS: PRESETS, AGGS: AGGS, BUCKETS: BUCKETS, COMPARES: COMPARES, availableMetrics: availableMetrics,
     builderDefaults: builderDefaults, cleanSelection: cleanSelection, period: period, autoBucket: autoBucket, bucketStart: bucketStart, hourValues: hourValues, aggregate: aggregate,
-    chartsByUnit: chartsByUnit, prefsKey: prefsKey, mergePrefs: mergePrefs, hasMetric: hasMetric, yScale: yScale, dayProfile: dayProfile, energyFromPower: energyFromPower, pointCount: pointCount, tooFew: tooFew, flatPoints: flatPoints };
+    chartsByUnit: chartsByUnit, chartsByMetric: chartsByMetric, noDataSpans: noDataSpans, valuesAt: valuesAt, deviceColour: deviceColour, hasRooms: hasRooms, COLOURS: COLOURS, prefsKey: prefsKey, mergePrefs: mergePrefs, hasMetric: hasMetric, yScale: yScale, dayProfile: dayProfile, energyFromPower: energyFromPower, pointCount: pointCount, tooFew: tooFew, flatPoints: flatPoints };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.DevicesData = api;
 })(typeof window !== 'undefined' ? window : this);
