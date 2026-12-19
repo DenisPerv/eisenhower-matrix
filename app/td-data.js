@@ -743,11 +743,12 @@
         return { ok: true };
       }
       const draft = { title: t.title, notes: t.notes };
+      const answeredBy = clash.includes('details') ? C.answeredMeanwhile(remote, t, HANDLE_NAMES) : null;   // web: conflict (W4-4, db/053)
       applyRow(t, row, e.fields);
       const what = clash.map(f => CLASH_NAMES[f] || f).join(', ');
       conflictFlag = true;
       emit('conflict', { id: t.id, fields: clash, what, draft, origin: e.origin || null,
-        msg: e.origin === 'dialog' ? 'Changed by someone else while you edited: ' + what + '. Their version is saved; your text is below. Save again to replace it.' : 'Changed by someone else: ' + what });
+        msg: answeredBy ? answeredBy : e.origin === 'dialog' ? 'Changed by someone else while you edited: ' + what + '. Their version is saved; your text is below. Save again to replace it.' : 'Changed by someone else: ' + what });
       changed('conflict');
       return { ok: true };
     }

@@ -77,6 +77,9 @@
     if (status === 401 || code === 'PGRST301' || code === 'PGRST303') return e('auth', 'Session ended. Sign in again.', { refresh: true });
     // 22023 is the sensitive-data screen and also "bad value" (db/010): told apart by the text
     if (code === '22023' && (!msg || /^sensitive data/i.test(msg))) return e('sensitive', msg ? msg.replace(/^sensitive data: /, 'Not saved: this ') + '. Remove it and save again.' : 'Not saved: sensitive data.');
+    // W4-4 (db/053): a card answered meanwhile by someone else; the database names the first answer
+    const am = code === '22023' && msg.match(/^already answered by (.+)$/i);
+    if (am) return e('answered', 'Answered meanwhile by ' + am[1].trim() + '. Your answer was not saved.');
     // round 3: the database's own text first (db/012 says "the default tag list is not archived", which is not an archived list)
     const archived = /tag list is archived/i.test(msg) ? 'This tag list is archived. Restore it first.' : 'This list is archived. Restore it first.';
     if (code === '22023' && !DB_TEXT[msg] && /archived/i.test(msg)) return e('denied', archived);
@@ -223,6 +226,14 @@
     const details = plainDetails(t.details);
     details.decision = Object.assign({}, details.decision, { answer: value, answered_by: who || null, answered_at: nowIso });
     return inPlaceCheck(t) ? { details } : { details, status: 'done' };
+  }
+  // W4-4 (db/053, one answer wins): when a save of my answer meets a row someone else answered differently, the sentence to show
+  // instead of a generic clash; null otherwise. names: handle -> display name
+  function answeredMeanwhile(remote, mine, names) {
+    const r = decisionOf(remote), m = mine && isPlain(mine.details) && isPlain(mine.details.decision) ? mine.details.decision : null;
+    if (!r || r.answer === null || !m || (m.answer !== 0 && m.answer !== 1) || m.answer === r.answer) return null;
+    const who = r.answered_by ? (names && names[r.answered_by]) || r.answered_by : 'someone';
+    return 'Answered meanwhile by ' + who + ': ' + (r.answer ? r.label_1 : r.label_0) + '.';
   }
   // the Done control (Max 2026-11-11): shown on every task, off with a reason when completing by hand would be wrong; '' = may complete.
   // The same rule for the board card's button and the task window's checkbox
@@ -2104,7 +2115,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,

@@ -1028,3 +1028,37 @@ test('W4-2: approvePlan sends approve_plan with the version shown, never offline
   assert.equal(sent.length, 0, 'nothing sent or queued offline');
   assert.equal((await d.approvePlan('nope')).ok, false);
 });
+
+test('W4-4 (db/053): one answer wins - a save meeting another answer says who answered what; the database refusal says the same', async () => {
+  let remote = decRow({ version: 1 }); const patches = [];
+  let refuse = false;
+  const f = fakeSupabase([
+    ['GET', /^\/rest\/v1\/items\?select=\*&deleted_at/, () => [200, [remote]]],
+    ['GET', /^\/rest\/v1\/items\?select=\*&id=eq\./, () => [200, [remote]]],
+    ['PATCH', /^\/rest\/v1\/items\?id=eq\.[^&]+&version=eq\.(\d+)/, (m, body) => {
+      patches.push(body);
+      if (refuse) return [400, { code: '22023', message: 'already answered by Anastasiia: Yes' }];
+      if (Number(m[1]) !== remote.version) return [200, []];
+      remote = Object.assign({}, remote, body, { version: remote.version + 1 }); return [200, [remote]];
+    }],
+  ]);
+  const d = make(f);
+  const toasts = []; d.on('toast', x => toasts.push(x.msg)); d.on('conflict', x => toasts.push(x.msg));
+  await signIn(d, true);
+  await d.loadAll();
+  // another tab answered Yes meanwhile (version 2); this sheet still holds version 1 and answers No
+  remote = decRow({ version: 2, details: { decision: Object.assign({}, DEC, { answer: 1, answered_by: 'other', answered_at: '2026-10-29T09:59:00Z' }), notify: ['me'] } });
+  d.saveTask(ITEM, { decision: 0 });
+  await until(() => d.pending === 0);
+  assert.ok(toasts.includes('Answered meanwhile by other: Yes.'), toasts.join(' | '));
+  assert.equal(C.decisionOf(d.find(ITEM)).answer, 1, 'their answer is kept');
+  // the database's own refusal (a write on the current version, db/053's trigger)
+  assert.equal(C.restError(400, { code: '22023', message: 'already answered by Anastasiia: Yes' }).message, 'Answered meanwhile by Anastasiia: Yes. Your answer was not saved.');
+  assert.equal(C.restError(400, { code: '22023', message: 'already answered by Anastasiia: Yes' }).kind, 'answered');
+  assert.equal(C.answeredMeanwhile(C.rowToTask(remote), { details: { decision: { answer: 1 } } }), null, 'the same answer is no clash');
+  assert.equal(C.answeredMeanwhile(C.rowToTask(decRow({})), { details: { decision: { answer: 0 } } }), null, 'unanswered remote: no clash');
+  assert.equal(C.answeredMeanwhile(C.rowToTask(remote), { details: { decision: { answer: 0 } } }, { other: 'Anastasiia' }), 'Answered meanwhile by Anastasiia: Yes.');
+  refuse = true;
+  const r = d.saveTask(ITEM, { title: 'Move x to y? 2' });
+  if (r) await until(() => d.pending === 0);
+});
