@@ -1644,6 +1644,13 @@ dialog .dec-decl textarea{width:100%;min-height:56px;padding:8px 12px;border:1px
 .dec .cbrow{display:flex;gap:var(--s3);align-items:center;margin-top:var(--s3);font:400 13px var(--font);color:var(--ink)}
 dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--accent)}
 .dec .dec-wd{margin-top:var(--s3);font:400 14px/1.5 var(--font)}
+/* W4-1: the card contract's block, in the section's own styles */
+.dec-dv h4{margin:var(--s3) 0 0;font:600 13px var(--ui);color:var(--ink2)}
+.dec-dv ol,.dec-dv ul.dv-need,.dec-dv ul.dv-opts{margin:4px 0 0;padding-left:22px;font:400 13px/1.45 var(--font)}
+.dec-dv details p{margin:4px 0 0}
+.dec .dv-by{color:var(--ink3);font-weight:400}
+.dec .dv-warn{display:block;color:var(--warn-ink);font:500 12px/1.4 var(--ui)}
+.dec-dv .dv-why b{color:var(--ink);font-weight:600}
 @media (max-width:700px){
   dialog.lsd{width:100%;max-width:100%;max-height:100%;height:100%;border-radius:0;margin:0}
   .lsd .ls-body{grid-template-columns:1fr}.lsd .ls-nav{display:none}
@@ -2081,6 +2088,42 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     if (code === '22023' && msg) return msg.charAt(0).toUpperCase() + msg.slice(1) + '.';
     return 'Not approved: ' + (msg || 'try again');
   }
+  // W4-1 (HomeOS card contract C9, C10; claim.js contractOf): the decision block of a card the harness raised with --blocker. Reads only the
+  // named fields of ai.delegate: cannot, reason, summary, facts, tried [{ step, tried, outcome, error, at, host }], stopped, need { who,
+  // account, role }, blocker, options [{ id, label, done_by, effect }], host, at, rule_id, effective_mode, mode_source. null for an older card
+  // (no cannot and no blocker): the window then shows what it parses from the card text (delegateCard), as before. An option done by the person
+  // carries a warning: their own hands are meant only for access (their own sign-in or account), escalation.js checkDelegate
+  const DV_BLOCKER = { policy: 'a rule reserves this for a person', access: 'an account or permission the harness does not have', info: 'a fact only a person knows', classifier: 'the escalation classifier refused the step' };
+  const DV_NEED = [['who', 'Who'], ['account', 'Account or organisation'], ['role', 'Role or permission']];
+  function delegateView(t) {
+    const d = t && isPlain(t.ai) && isPlain(t.ai.delegate) ? t.ai.delegate : null;
+    const str = (x, n) => typeof x === 'string' ? x.trim().slice(0, n || 1000) : '';
+    const arr = x => Array.isArray(x) ? x : [];
+    if (!d || !(str(d.cannot) || str(d.blocker))) return null;
+    const blocker = Object.prototype.hasOwnProperty.call(DV_BLOCKER, d.blocker) ? d.blocker : '';
+    const warnOf = o => o.done_by !== 'person' ? '' : blocker === 'access' ? 'Needs your own hands: your own sign-in or account.'
+      : 'Needs your own hands, but the blocker is ' + (blocker || 'not set') + ': a person\'s hands are meant only for access. Ask the harness to do it.';
+    return {
+      cannot: str(d.cannot, 300), reason: str(d.reason), summary: str(d.summary, 600),
+      facts: arr(d.facts).map(x => typeof x === 'string' ? x.trim() : isPlain(x) ? str(x.text || x.fact) : '').filter(Boolean).slice(0, 30),
+      tried: arr(d.tried).filter(isPlain).slice(-10).map(e => ({ step: str(e.step, 300), tried: str(e.tried, 300), outcome: str(e.outcome, 300), error: str(e.error, 300), at: str(e.at, 40), host: str(e.host, 80) })),
+      stopped: str(d.stopped, 600),
+      need: isPlain(d.need) ? DV_NEED.filter(([k]) => str(d.need[k])).map(([k, label]) => ({ label, text: str(d.need[k], 300) })) : [],
+      blocker, blockerWord: blocker ? DV_BLOCKER[blocker] : '',
+      options: arr(d.options).filter(o => isPlain(o) && str(o.label)).map(o => ({ id: str(o.id, 8), label: str(o.label, 400), doneBy: ['harness', 'board', 'person'].includes(o.done_by) ? o.done_by : '', effect: str(o.effect, 300), warn: warnOf(o) })),
+      host: str(d.host, 80), at: str(d.at, 40),
+      why: { rule: str(d.rule_id, 80), mode: str(d.effective_mode, 20), source: str(d.mode_source, 80) }
+    };
+  }
+  // the contract option behind an answer chip of the card text: the same letter (A) …), else the same label; null when none
+  function dvOptionFor(dv, label) {
+    if (!dv || !label) return null;
+    const head = s => (String(s).match(/^([A-Z])[).:]\s/) || [])[1] || '';
+    const h = head(label);
+    return dv.options.find(o => (h && (o.id === h || head(o.label) === h)) || o.label === label) || null;
+  }
+  // one numbered line of the tried list: "<step>: <tried> -> <outcome> (<error>)", as the harness journal writes it (journal.js triedLine)
+  const dvTriedLine = e => (e.step ? e.step + ': ' : '') + (e.tried || '') + (e.outcome ? ' → ' + e.outcome : '') + (e.error ? ' (' + e.error + ')' : '');
   // the hint beside Accept: every question needs an answer first
   const decisionHint = (n, complete) => !n ? '' : complete ? 'Ready to send.' : n > 1 ? 'Answer every question to accept.' : 'Pick an answer to accept.';
   // the overall monthly cap under a list's budget (budget_status rows; db/033 keeps a list cap at or below it); '' when none is set
@@ -3777,7 +3820,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
@@ -5539,7 +5582,8 @@ function openTask(id, quad, opts) {
   const ansOpen = t ? C.answerSection(notesBase) : null;
   const dqOn = !!dqCard && !!C.delegateQuestions(t, notesBase);
   const isCheck = !!dec && C.decisionKind(t) === 'check';
-  const decHtml = dec || dqOn ? '<section class="dec fdec" id="fdx" aria-labelledby="fdx-h"></section>' : '';
+  const dv = t && !o.preview ? C.delegateView(t) : null;   // W4-1: the card contract's block (ai.delegate), null on an older card
+  const decHtml = dec || dqOn || dv ? '<section class="dec fdec" id="fdx" aria-labelledby="fdx-h"></section>' : '';
   // W4-2 (db/052): Approve plan for a household person who may edit the task, a fallback when no master runs (C.planReadyOf)
   const planV = t && !o.preview ? C.planReadyOf(t) : null;
   const planHtml = planV && editable && me && me.is_household ? '<section class="dec fdec" id="fpa" aria-labelledby="fpa-h"><div class="dec-h"><h3 id="fpa-h">Plan v' + planV + ' ready</h3><span class="dbadge wait">Waiting for approval</span></div>' +
@@ -6037,6 +6081,22 @@ function openTask(id, quad, opts) {
       : dec.answer === 1 ? '<span class="dbadge done">' + esc(dec.label_1) + '</span>' : dec.answer === 0 ? '<span class="dbadge decl">' + esc(dec.label_0) + '</span>' : '<span class="dbadge wait">Waiting for you</span>';
     const cls = dqCard && dqCard.cls ? '<span class="dbadge cls" title="Class ' + esc(dqCard.cls) + (dqCard.clsWord ? ': ' + esc(dqCard.clsWord) : '') + '">' + esc(dqCard.cls) + (dqCard.clsWord ? ' · ' + esc(dqCard.clsWord) : '') + '</span>' : '';
     let body = '';
+    if (dv) {
+      // W4-1: Cannot · Reason; What the task is and Facts open; the numbered tried list; what is needed; the options; asked from; why it asked
+      const facts = dv.facts.length ? dv.facts : dqCard ? dqCard.facts : [];
+      const when = ms => isNaN(ms) ? '' : longDay(ms) + ' ' + new Date(ms).toTimeString().slice(0, 5);
+      const why = [dv.why.rule ? 'rule ' + dv.why.rule : '', dv.why.mode ? 'mode ' + (C.AUTONOMY_NAME[dv.why.mode] || dv.why.mode) + (dv.why.source ? ' (from the ' + dv.why.source + ')' : '') : '', dv.blocker ? 'blocker ' + dv.blocker + ': ' + dv.blockerWord : ''].filter(Boolean).join(' · ');
+      body += '<div class="dec-dv">' +
+        (dv.cannot || dv.reason ? '<div class="dec-strip">' + (dv.cannot ? '<span><b>Cannot</b> ' + esc(dv.cannot) + '</span>' : '') + (dv.reason && dv.reason !== dv.cannot ? '<span><b>Reason</b> ' + esc(dv.reason) + '</span>' : '') + '</div>' : '') +
+        (dv.summary ? '<details open><summary>What the task is</summary><p>' + esc(dv.summary) + '</p></details>' : '') +
+        (facts.length ? '<details open><summary>Facts</summary><ul>' + facts.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></details>' : '') +
+        (dv.tried.length ? '<h4 id="dv-tr">Tried</h4><ol class="dv-tried" aria-labelledby="dv-tr">' + dv.tried.map(e => '<li>' + esc(C.dvTriedLine(e)) + '</li>').join('') + '</ol>' : '') +
+        (dv.stopped ? '<p class="help">' + esc(dv.stopped) + '</p>' : '') +
+        (dv.need.length ? '<h4 id="dv-nd">What is needed</h4><ul class="dv-need" aria-labelledby="dv-nd">' + dv.need.map(n => '<li><b>' + esc(n.label) + '</b> ' + esc(n.text) + '</li>').join('') + '</ul>' : '') +
+        (dv.options.length && (answered || !canAnswer || !dqOn) ? '<h4 id="dv-op">Options</h4><ul class="dv-opts" aria-labelledby="dv-op">' + dv.options.map(op => '<li>' + esc(op.label) + (op.doneBy ? ' <span class="dv-by">· done by ' + esc(op.doneBy) + '</span>' : '') + (op.effect ? ' <span class="dv-by">· ' + esc(op.effect) + '</span>' : '') + (op.warn ? '<span class="dv-warn" role="note">⚠ ' + esc(op.warn) + '</span>' : '') + '</li>').join('') + '</ul>' : '') +
+        (dv.host || dv.at ? '<p class="help dv-from">Asked from ' + esc(dv.host || 'an unknown device') + (dv.at ? ' · ' + esc(when(Date.parse(dv.at))) : '') + '</p>' : '') +
+        (why ? '<p class="help dv-why"><b>Why it asked</b> ' + esc(why) + '</p>' : '') + '</div>';
+    }
     if (isCheck) {
       const wd = (notesBase.match(/(?:^|\n)## What was done[^\n]*\n([\s\S]*?)(?=\n## |$)/) || [])[1];
       body += wd && wd.trim() ? '<div class="md dec-wd">' + C.renderMd(wd.trim()) + '</div>' : '';
@@ -6053,10 +6113,10 @@ function openTask(id, quad, opts) {
             const own = '<div class="own"><label class="sr" for="dqo-' + i + '">Own answer to question ' + (i + 1) + '</label><input id="dqo-' + i + '" data-dqo="' + i + '" value="' + esc(DS.own[i] || '') + '" placeholder="Write your answer" maxlength="500" autocomplete="off"></div>';
             if (!x.options.length) return own;
             // one option per full-width row; the last row is always "<letter>) Own answer", which opens the text box in place
-            return '<div class="chips">' + x.options.map((op, k) => '<label class="chip"><input type="radio" name="dq-' + i + '" value="' + k + '"' + (!DS.ownOpen[i] && DS.ans[i] === op ? ' checked' : '') + '><span>' + esc(op) + (k === x.recIndex ? ' <span class="rec">Recommended</span>' : '') + '</span></label>').join('') +
+            return '<div class="chips">' + x.options.map((op, k) => '<label class="chip"><input type="radio" name="dq-' + i + '" value="' + k + '"' + (!DS.ownOpen[i] && DS.ans[i] === op ? ' checked' : '') + '><span>' + esc(op) + (k === x.recIndex ? ' <span class="rec">Recommended</span>' : '') + (() => { const co = C.dvOptionFor(dv, op); return co ? (co.doneBy ? ' <span class="dv-by">· done by ' + esc(co.doneBy) + '</span>' : '') + (co.warn ? '<span class="dv-warn" role="note">⚠ ' + esc(co.warn) + '</span>' : '') : ''; })() + '</span></label>').join('') +
               '<label class="chip dq-ownrow"><input type="radio" name="dq-' + i + '" value="own"' + (DS.ownOpen[i] ? ' checked' : '') + '><span>' + esc(x.ownLetter || 'Z') + ') Own answer</span></label>' + (DS.ownOpen[i] ? own : '') + '</div>';
           })() + '</fieldset>').join('');
-        if (dqCard.facts.length) body += '<details><summary>Facts</summary><ul>' + dqCard.facts.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></details>';
+        if (dqCard.facts.length && !dv) body += '<details open><summary>Facts</summary><ul>' + dqCard.facts.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul></details>';
         if (dec && me && me.is_household && C.decisionKind(t) === 'delegate') body += '<label class="cbrow"><input type="checkbox" id="dq-prec"' + (decPrec ? ' checked' : '') + '> Use as precedent for similar questions</label>';
       } else if (answered) {
         const txt = ansOpen && ansOpen.text ? ansOpen.text : '';

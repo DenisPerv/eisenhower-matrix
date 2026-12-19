@@ -218,3 +218,63 @@ test('D95: a task accepted and waiting for its deploy', () => {
   assert.match(C.doneBlock(t), /closes by itself once its deploy has passed/);
   assert.equal(C.awaitingDeploy({ status: 'done', ai: { deploy: { state: 'done' } } }), false);
 });
+
+// W4-1 (card contract C9, C10): the decision block from ai.delegate; test/fixtures/delegate-contract.json is a full contract
+import { readFileSync } from 'node:fs';
+const DCON = JSON.parse(readFileSync(new URL('./fixtures/delegate-contract.json', import.meta.url), 'utf8')).delegate;
+
+test('delegateView: a full contract in the order of the block, the named fields only', () => {
+  const v = C.delegateView({ ai: { delegate: Object.assign({ secret_extra: 'x' }, DCON) } });
+  assert.equal(v.cannot, DCON.cannot);
+  assert.equal(v.reason, DCON.reason);
+  assert.equal(v.summary, DCON.summary);
+  assert.deepEqual(v.facts, DCON.facts);
+  assert.equal(v.tried.length, 2);
+  assert.equal(C.dvTriedLine(v.tried[0]), 'deploy: wrangler pages deploy → exit 1 (Authentication error [code: 10000])');
+  assert.equal(C.dvTriedLine(v.tried[1]), 'token: read CLOUDFLARE_API_TOKEN → missing');
+  assert.deepEqual(v.need.map(n => n.label), ['Who', 'Account or organisation', 'Role or permission']);
+  assert.equal(v.blocker, 'access');
+  assert.match(v.blockerWord, /account or permission/);
+  assert.equal(v.host, 'MDENYSIUK-PERS');
+  assert.equal(v.at, DCON.at);
+  assert.deepEqual(v.why, { rule: 'e0-deploy', mode: 'guided', source: 'list' });
+  assert.deepEqual(v.options.map(o => [o.id, o.doneBy, !!o.warn]), [['A', 'person', true], ['B', 'board', false], ['C', 'harness', false]]);
+  assert.match(v.options[0].warn, /your own sign-in or account/);
+  assert.equal(v.options[0].effect, 'the next run deploys');
+  assert.equal(JSON.stringify(v).includes('secret_extra'), false, 'only named fields');
+});
+
+test('delegateView: a person-hands option without access is warned harder; an old card is null; missing fields are empty', () => {
+  const v = C.delegateView({ ai: { delegate: Object.assign({}, DCON, { blocker: 'policy' }) } });
+  assert.match(v.options[0].warn, /blocker is policy: a person's hands are meant only for access/);
+  // an older card (before the contract): question and reason only; the window keeps parsing the card text
+  assert.equal(C.delegateView({ ai: { delegate: { card: true, question: '1. Which?', reason: 'stuck' } } }), null);
+  assert.equal(C.delegateView({ ai: null }), null);
+  assert.equal(C.delegateView(null), null);
+  const m = C.delegateView({ ai: { delegate: { cannot: 'Cannot read the file.', options: [{ label: 'A) Retry' }, { nope: 1 }, 'B) text'] } } });
+  assert.deepEqual([m.summary, m.facts, m.tried, m.need, m.host, m.at, m.blocker], ['', [], [], [], '', '', '']);
+  assert.deepEqual(m.options.map(o => [o.label, o.doneBy, o.warn]), [['A) Retry', '', '']]);
+  assert.equal(C.delegateView({ ai: { delegate: { blocker: 'bogus', cannot: 'x' } } }).blocker, '', 'unknown blocker dropped');
+});
+
+test('dvOptionFor: the contract option behind an answer chip, by letter or label', () => {
+  const v = C.delegateView({ ai: { delegate: DCON } });
+  assert.equal(C.dvOptionFor(v, 'A) Add the token').id, 'A');
+  assert.equal(C.dvOptionFor(v, 'C: retry later').id, 'C');
+  assert.equal(C.dvOptionFor(v, 'B) Skip the deploy this time').doneBy, 'board');
+  assert.equal(C.dvOptionFor(v, 'Z) nothing'), null);
+  assert.equal(C.dvOptionFor(null, 'A) x'), null);
+});
+
+test('the web window and the phone sheet draw the W4-1 block from C.delegateView, Facts open', () => {
+  const web = readFileSync(new URL('../TasksDashboard.html', import.meta.url), 'utf8');
+  const app = readFileSync(new URL('../app/index.html', import.meta.url), 'utf8');
+  for (const [name, src] of [['web', web], ['app', app]]) {
+    assert.match(src, /C\.delegateView\(t\)/, name);
+    assert.match(src, /<summary>What the task is<\/summary>/, name);
+    assert.match(src, /open><summary>Facts<\/summary>/, name);
+    assert.match(src, /Asked from /, name);
+    assert.match(src, /Why it asked/, name);
+    assert.match(src, /dv-warn/, name);
+  }
+});

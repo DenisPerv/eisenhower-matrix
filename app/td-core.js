@@ -419,6 +419,42 @@
     if (code === '22023' && msg) return msg.charAt(0).toUpperCase() + msg.slice(1) + '.';
     return 'Not approved: ' + (msg || 'try again');
   }
+  // W4-1 (HomeOS card contract C9, C10; claim.js contractOf): the decision block of a card the harness raised with --blocker. Reads only the
+  // named fields of ai.delegate: cannot, reason, summary, facts, tried [{ step, tried, outcome, error, at, host }], stopped, need { who,
+  // account, role }, blocker, options [{ id, label, done_by, effect }], host, at, rule_id, effective_mode, mode_source. null for an older card
+  // (no cannot and no blocker): the window then shows what it parses from the card text (delegateCard), as before. An option done by the person
+  // carries a warning: their own hands are meant only for access (their own sign-in or account), escalation.js checkDelegate
+  const DV_BLOCKER = { policy: 'a rule reserves this for a person', access: 'an account or permission the harness does not have', info: 'a fact only a person knows', classifier: 'the escalation classifier refused the step' };
+  const DV_NEED = [['who', 'Who'], ['account', 'Account or organisation'], ['role', 'Role or permission']];
+  function delegateView(t) {
+    const d = t && isPlain(t.ai) && isPlain(t.ai.delegate) ? t.ai.delegate : null;
+    const str = (x, n) => typeof x === 'string' ? x.trim().slice(0, n || 1000) : '';
+    const arr = x => Array.isArray(x) ? x : [];
+    if (!d || !(str(d.cannot) || str(d.blocker))) return null;
+    const blocker = Object.prototype.hasOwnProperty.call(DV_BLOCKER, d.blocker) ? d.blocker : '';
+    const warnOf = o => o.done_by !== 'person' ? '' : blocker === 'access' ? 'Needs your own hands: your own sign-in or account.'
+      : 'Needs your own hands, but the blocker is ' + (blocker || 'not set') + ': a person\'s hands are meant only for access. Ask the harness to do it.';
+    return {
+      cannot: str(d.cannot, 300), reason: str(d.reason), summary: str(d.summary, 600),
+      facts: arr(d.facts).map(x => typeof x === 'string' ? x.trim() : isPlain(x) ? str(x.text || x.fact) : '').filter(Boolean).slice(0, 30),
+      tried: arr(d.tried).filter(isPlain).slice(-10).map(e => ({ step: str(e.step, 300), tried: str(e.tried, 300), outcome: str(e.outcome, 300), error: str(e.error, 300), at: str(e.at, 40), host: str(e.host, 80) })),
+      stopped: str(d.stopped, 600),
+      need: isPlain(d.need) ? DV_NEED.filter(([k]) => str(d.need[k])).map(([k, label]) => ({ label, text: str(d.need[k], 300) })) : [],
+      blocker, blockerWord: blocker ? DV_BLOCKER[blocker] : '',
+      options: arr(d.options).filter(o => isPlain(o) && str(o.label)).map(o => ({ id: str(o.id, 8), label: str(o.label, 400), doneBy: ['harness', 'board', 'person'].includes(o.done_by) ? o.done_by : '', effect: str(o.effect, 300), warn: warnOf(o) })),
+      host: str(d.host, 80), at: str(d.at, 40),
+      why: { rule: str(d.rule_id, 80), mode: str(d.effective_mode, 20), source: str(d.mode_source, 80) }
+    };
+  }
+  // the contract option behind an answer chip of the card text: the same letter (A) …), else the same label; null when none
+  function dvOptionFor(dv, label) {
+    if (!dv || !label) return null;
+    const head = s => (String(s).match(/^([A-Z])[).:]\s/) || [])[1] || '';
+    const h = head(label);
+    return dv.options.find(o => (h && (o.id === h || head(o.label) === h)) || o.label === label) || null;
+  }
+  // one numbered line of the tried list: "<step>: <tried> -> <outcome> (<error>)", as the harness journal writes it (journal.js triedLine)
+  const dvTriedLine = e => (e.step ? e.step + ': ' : '') + (e.tried || '') + (e.outcome ? ' → ' + e.outcome : '') + (e.error ? ' (' + e.error + ')' : '');
   // the hint beside Accept: every question needs an answer first
   const decisionHint = (n, complete) => !n ? '' : complete ? 'Ready to send.' : n > 1 ? 'Answer every question to accept.' : 'Pick an answer to accept.';
   // the overall monthly cap under a list's budget (budget_status rows; db/033 keeps a list cap at or below it); '' when none is set
@@ -2115,7 +2151,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,

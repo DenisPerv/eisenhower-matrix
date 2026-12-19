@@ -1,0 +1,27 @@
+{
+ "about": "a full ai.delegate card contract (HomeOS claim.js contractOf, W1-8) for the W4-1 decision block: core tests and the local test's _selftest card",
+ "delegate": {
+  "card": true,
+  "cannot": "Cannot publish the release: the deploy needs the Cloudflare account.",
+  "reason": "wrangler pages deploy exited 1: Authentication error [code: 10000].",
+  "summary": "Release the board page - ship wave 4 to the hosted copy",
+  "facts": ["`wrangler pages deploy` exit 1", "Authentication error [code: 10000]", "localConfigs/.env has no CLOUDFLARE_API_TOKEN"],
+  "blocker": "access",
+  "rule_id": "e0-deploy",
+  "effective_mode": "guided",
+  "mode_source": "list",
+  "need": { "who": "Maksym", "account": "Cloudflare (household account)", "role": "Pages: edit" },
+  "tried": [
+   { "at": "2026-12-19T09:40:00.000Z", "kind": "attempt", "step": "deploy", "tried": "wrangler pages deploy", "outcome": "exit 1", "error": "Authentication error [code: 10000]", "host": "MDENYSIUK-PERS" },
+   { "at": "2026-12-19T09:42:00.000Z", "kind": "attempt", "step": "token", "tried": "read CLOUDFLARE_API_TOKEN", "outcome": "missing" }
+  ],
+  "stopped": "At \"token\": missing. Blocked: access - an account or permission the harness does not have (rule e0-deploy).",
+  "options": [
+   { "id": "A", "label": "A) Add the token to localConfigs/.env and say done", "done_by": "person", "effect": "the next run deploys" },
+   { "id": "B", "label": "B) Skip the deploy this time", "done_by": "board" },
+   { "id": "C", "label": "C) Ask the harness to retry tomorrow", "done_by": "harness" }
+  ],
+  "host": "MDENYSIUK-PERS",
+  "at": "2026-12-19T09:45:00.000Z"
+ }
+}
