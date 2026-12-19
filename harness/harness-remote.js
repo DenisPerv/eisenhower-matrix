@@ -297,7 +297,7 @@
   var APPROVED_LINE = /^Approved by .* · plan v\d+ · /;
   function afterApproval(r2, plan, C, who, nowIso) {
     var t = cardTask(r2), sec = C.answerSection(t.notes), kept = sec ? sec.text.split('\n').filter(function (l) { return APPROVED_LINE.test(l.trim()); }) : [];
-    var text = [plan.text || ''].concat(kept).filter(Boolean).join('\n\n');
+    var text = C.withApprovalLines ? C.withApprovalLines(t.notes, plan.text || '') : [plan.text || ''].concat(kept).filter(Boolean).join('\n\n');
     var body = text ? C.setAnswer(t.notes, text) : null;
     var fields = plan.value !== null && plan.value !== undefined ? C.answerDecision(t, plan.value, who && who.handle, nowIso) : null;
     return { approve: plan.approve, body: body !== null && body !== t.notes ? body : null, fields: fields, value: plan.value, text: text };

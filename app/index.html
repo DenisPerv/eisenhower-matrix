@@ -1725,9 +1725,13 @@ async function sendDq(v) {
     const r = await D.approvePlan(st.id);
     if (!r.ok) { if (hn) hn.textContent = r.text; return; }
     if (!own.length) { resetPicker('t'); TS = null; closeDlg('dlg-task'); renderAll(); toast('Plan approved.'); return; }
+    /* #26 fix (web: sendDec): approve_plan wrote the body (its Approved line inside ## Your answer); the sheet's base becomes that row, so the
+       save does not meet it as a conflict, and the answers keep the line after them (C.withApprovalLines) */
+    const fresh = task(st.id); if (fresh) st.notes0 = fresh.notes;
   }
   const t0 = v === 0 ? C.decisionAnswerText(own, [], { reason: Q.reason }) : C.decisionAnswerText(own, own.map((x, i) => dqAnswer(Q, i)));
-  st.decAnswer = pa && pa.line ? (t0 ? t0 + '\n' : '') + pa.line : t0;
+  const ans0 = pa && pa.line ? (t0 ? t0 + '\n' : '') + pa.line : t0;
+  st.decAnswer = pa && pa.approve ? C.withApprovalLines(st.notes0, ans0) : ans0;
   const nx = nextOf(st.id);
   if (!(await saveTask(Q.dec ? v : undefined))) { st.decAnswer = null; return; }
   openTask(nx || st.id, true); renderAll();
