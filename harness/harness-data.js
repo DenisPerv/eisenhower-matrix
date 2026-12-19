@@ -142,6 +142,7 @@
       const cause = (String(ef.body).split(/\r?\n/).find((l) => l.trim() && !/^Task: #\d+\b/.test(l)) || "").replace(/^#+\s*/, "").trim();
       return { key: e.file, list: e.list, n: String(e.num), t: td && t > td ? td - 60000 : t, td, fixed: !!(td && t > td), origin: e.origin, mother: first[e.list] || e.mother, cause,
         raw: ef.body, decision: dec ? dec.text : null, applied: e.decision && e.applied ? af.body : null, by: dec && /master-/.test(dec.text) ? "the master" : "not recorded",
+        card: e.card && typeof e.card === "object" ? e.card : null, device: e.device || (e.card && e.card.device) || null, gid: e.gid || null,
         meta: pickMeta(normMeta(e.meta), ef.meta), decision_meta: e.decision ? pickMeta(normMeta(e.decision.meta), df.meta) : e.applied ? pickMeta(normMeta(e.applied.meta), af.meta) : null };
     }).sort((a, b) => a.t - b.t);
 
@@ -150,6 +151,51 @@
       decisions: run.decisions || [], master_decisions: run.master_decisions || [], mother_decisions: run.mother_decisions || {}, escalations, tasks, day: run.day, planned: run.planned || {},
       wakes: run.wakes, links: (run.links || []).map((l) => (l && l.meta ? { ...l, meta: normMeta(l.meta) } : l)), prices: run.prices || {}, board_at: run.board ? run.board.at : null, suspects: run.board ? run.board.suspects || [] : [],
       day_report: dr.body == null ? null : dr.body, day_report_meta: pickMeta(normMeta(run.day_report_meta), dr.meta), tokens_md: run.tokens_md, sessions: out, list_names };
+  }
+
+  // W4-6 "Waiting for you": the open Delegate cards, one entry each. board: rows the reader could read from the board (transport cards():
+  // { id, gid, num, title, list_id, list_slug, list_name, status, delegate: ai.delegate, decision: details.decision, body_md }), so a card
+  // raised on a PC that is silent now still shows; board.loaded true means the board answered. esc: the opened run's escalations (toHarness),
+  // whose card (escalate-<list>-<n>.json) adds what the board row lacks (device, session) and stands in for the board when it cannot be read.
+  // Every field is taken on its own: a missing or withheld one stays null and the rest still shows. Nothing is invented.
+  const str = (v, n = 4000) => (typeof v === "string" && v.trim() ? v.trim().slice(0, n) : null);
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  function recommendOf(body) {
+    const m = /^\s*(?:\*\*)?Recommended:?(?:\*\*)?\s*(.+)$/im.exec(String(body || ""));
+    return m ? m[1].replace(/\*\*/g, "").trim().slice(0, 600) : null;
+  }
+  function cardEntry(d, extra) {
+    d = d && typeof d === "object" ? d : {};
+    const opts = arr(d.options).map((o) => (typeof o === "string" ? { label: o } : o && typeof o === "object" ? { label: str(o.label, 300), done_by: str(o.done_by, 20), effect: str(o.effect, 300), question: o.question || null } : null)).filter((o) => o && o.label);
+    const tried = arr(d.tried).map((t) => (typeof t === "string" ? { step: t } : t && typeof t === "object" ? { step: str(t.step, 300), outcome: str(t.outcome, 120), error: str(t.error, 400), at: str(t.at, 40) } : null)).filter((t) => t && (t.step || t.outcome));
+    const need = d.need && typeof d.need === "object" ? Object.keys(d.need).filter((k) => str(d.need[k])).map((k) => k + ": " + str(d.need[k], 300)) : [];
+    return Object.assign({ cannot: str(d.cannot, 300), reason: str(d.reason, 1000), summary: str(d.summary, 600), question: str(d.question, 2000), options: opts,
+      recommend: str(d.recommend, 600), cls: str(d.class, 12), rule_id: str(d.rule_id, 80), effective_mode: str(d.effective_mode, 40), blocker: str(d.blocker, 20), stopped: str(d.stopped, 600),
+      facts: arr(d.facts).map((x) => str(x, 600)).filter(Boolean), tried, need, device: str(d.device, 60) || str(d.host, 60), session: str(d.session, 120), asked_at: str(d.at, 40), yesno: !!d.yesno }, extra);
+  }
+  function waitingCards(board, esc) {
+    const out = [], seen = {}, byKey = {};
+    const key = (list, n) => String(list || "") + "#" + String(n == null ? "" : n);
+    for (const e of esc || []) if (e && e.card) byKey[key(e.list, e.n)] = e;
+    for (const r of arr(board && board.rows ? board.rows : board)) {
+      if (!r || !r.delegate || r.delegate.card !== true || r.delegate.returned_at) continue;
+      const k = key(r.list_slug, r.num), e = byKey[k], c = e ? cardEntry(e.card, {}) : null;
+      const x = cardEntry(r.delegate, { key: k, source: "board", id: r.id || null, gid: r.gid != null ? String(r.gid) : null, num: r.num, list: r.list_slug || null, list_name: r.list_name || null, title: str(r.title, 300) });
+      if (!x.recommend) x.recommend = recommendOf(r.body_md);
+      if (c) for (const f of ["device", "session", "rule_id", "cls", "effective_mode", "recommend", "question", "cannot", "summary"]) if (!x[f] && c[f]) x[f] = c[f];
+      if (c) for (const f of ["facts", "tried", "options", "need"]) if (!x[f].length && c[f].length) x[f] = c[f];
+      if (r.decision && r.decision.label_1 && !x.options.length) x.options = [{ label: str(r.decision.label_1, 80) }, { label: str(r.decision.label_0, 80) }].filter((o) => o.label);
+      x.esc = e ? e.key : null;
+      seen[k] = 1; out.push(x);
+    }
+    const boardRead = !!(board && board.loaded);
+    for (const e of esc || []) {
+      const k = e ? key(e.list, e.n) : "";
+      if (!e || !e.card || seen[k] || e.decision || boardRead) continue;   // the board answered: a card it does not list is answered
+      const t = e.card.task || {};
+      out.push(cardEntry(e.card, { key: k, source: "run", id: t.id || null, gid: e.gid || (t.gid != null ? String(t.gid) : null), num: Number(e.n), list: e.list, list_name: null, title: str(t.title, 300), esc: e.key }));
+    }
+    return out.sort((a, b) => String(a.asked_at || "").localeCompare(String(b.asked_at || "")));
   }
 
   // A control the page cannot carry out now (the web copy, #45 decision 5): greyed, not disabled, so it keeps hover and keyboard focus; a click
@@ -182,5 +228,5 @@
     return wrap;
   }
 
-  return { KIND_KEYS, LOCAL_HINT, fileMeta, jsonMeta, normMeta, pickMeta, metaLine, reportWithMeta, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
+  return { KIND_KEYS, LOCAL_HINT, waitingCards, recommendOf, cardEntry, fileMeta, jsonMeta, normMeta, pickMeta, metaLine, reportWithMeta, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
 });

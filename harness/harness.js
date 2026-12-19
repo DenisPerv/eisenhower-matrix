@@ -54,6 +54,8 @@ var MDEC={},MAST=[];function loadDecisions(){MDEC={};Object.keys(D.mother_decisi
 
 /* escalations: pair escalate-<list>-<n> with decision-<list>-<n>; a decision follows its escalation */
 var ESC=D.escalations;
+/* W4-6: Waiting for you, the open Delegate cards (HD.waitingCards): from the board through the reader's own sign-in, enriched from the run */
+var BOARDC=null,WAIT=[];
 /* tasks: what the scans saw, plus tasks that sessions worked but no scan showed */
 var TK={},TASKS=[];
 function loadTasks(){D.tasks.forEach(function(i){var k=TK[i.ref]||(TK[i.ref]={});Object.assign(k,{ref:i.ref,list:i.list,title:i.title,pickable:i.pickable,why:i.why_not||[],num:i.num,quadrant:i.quadrant,state:i.state,hist:i.hist||[],is_check:i.is_check,check:i.check})});
@@ -727,7 +729,7 @@ document.addEventListener('keydown',function(e){
   if((e.key==='l'||e.key==='L')&&!e.ctrlKey&&!e.metaKey&&!/TEXTAREA|INPUT|SELECT/.test(e.target.tagName))toggleLegend()});
 document.querySelectorAll('.nv[data-v]').forEach(function(b){b.onclick=function(){var v=b.dataset.v;opener=b;
   if(state.view===v){closePanel();return}
-  restoreSize();state.sel=null;markSel();state.stageHi=null;setLit();({esc:renderEsc,budget:renderBudget,flow:renderFlow,decisions:renderDecisions,limits:renderLimitsPage,config:function(){if(window.renderConfigPage)window.renderConfigPage(UI)},report:function(){openDayReport(false)}})[v]();var f=$('p-title');if(f)f.focus()}});
+  restoreSize();state.sel=null;markSel();state.stageHi=null;setLit();({esc:renderEsc,budget:renderBudget,flow:renderFlow,decisions:renderDecisions,waiting:renderWaiting,limits:renderLimitsPage,config:function(){if(window.renderConfigPage)window.renderConfigPage(UI)},report:function(){openDayReport(false)}})[v]();var f=$('p-title');if(f)f.focus()}});
 
 function linkBtn(name,txt){var b=el('button','lk',txt||byName[name].short);b.type='button';b.onclick=function(){select(name,true)};return b}
 function select(name,user){if(!byName[name])return;backToRun();state.lastSel=name;lightRoutine(false);restoreSize();if(name!==state.sel){state.draft=DRAFTS[name]||'';state.msg=null;state.tab='about'}state.sel=name;state.stageHi=null;setLit();if(document.activeElement&&document.activeElement.closest&&!document.activeElement.closest('#panel'))opener=document.activeElement;markSel();renderSession();openPanel('session');updatePanelLive();syncWf();
@@ -861,6 +863,38 @@ function renderEsc(focus){var ownScroll=null;panelHead('Escalations',ESC.length+
   openPanel('esc');ESC.forEach(function(e,i){var n=$('esc'+i);n.classList.toggle('fut',state.t<e.t);escNodes(e,i)});if(state.climb){var cur=$('esc'+state.climb.i);if(cur)cur.scrollIntoView({block:'nearest'})}}
 function firstPara(t){var x=t.replace(/\s+/g,' ').replace(/^(Decision on|Result for) [^:]+:\s*/,'');x=x[0].toUpperCase()+x.slice(1);if(x.length<=260)return x;var c=x.slice(0,260),i=c.lastIndexOf('. ');return i>80?c.slice(0,i+1):c.slice(0,c.lastIndexOf(' '))+'...'}
 function openEsc(i){state.sel=null;markSel();renderEsc();climb(i)}
+/* W4-6 Waiting for you. Each field shows on its own; a withheld one says so and the rest still shows */
+var WH='[withheld]';
+var MODEW={ai_brain:'AI Brain',guided:'Guided',manual:'Manual',mixed:'Mixed'};function modeWord(m){return m==null?null:MODEW[m]||m}
+function waitText(v){return v===WH?null:v}
+function waitCount(){var n=$('n-wait'),b=$('nv-wait');if(!n)return;n.textContent=String(WAIT.length);b.classList.toggle('has',WAIT.length>0);b.setAttribute('aria-label','Waiting for you: '+WAIT.length+' open card'+(WAIT.length===1?'':'s'))}
+function loadWaiting(){var done=function(b){BOARDC=b;WAIT=HD.waitingCards(b,ESC);waitCount();if(state.view==='waiting')renderWaiting(true)};
+  if(TRX&&TRX.cards)TRX.cards().then(done,function(e){done({loaded:false,rows:[],error:String(e&&e.message||e)})});else done(null)}
+function wField(dl,k,v,node){if(v==null&&!node)return;dl.appendChild(el('dt',null,k));var dd=el('dd');if(node)dd.appendChild(node);else if(v===WH){dd.className='wh';dd.textContent='withheld: it looked like a card or ID number'}else dd.textContent=v;dl.appendChild(dd)}
+function wLine(cls,lead,v){if(v==null)return null;var p=el('p',cls);if(lead)p.appendChild(el('b',null,lead+' '));if(v===WH){p.appendChild(el('span','wh','withheld: it looked like a card or ID number'))}else p.appendChild(document.createTextNode(v));return p}
+function renderWaiting(keep){var sc=keep&&$('waitbody')?$('waitbody').scrollTop:0;var n=WAIT.length;
+  panelHead('Waiting for you',n?n+' open card'+(n===1?'':'s')+'. Answer each on the board; the task goes on once your answer is read.':'');var b=panelBody();b.id='waitbody';
+  if(BOARDC&&BOARDC.loaded===false)b.appendChild(el('p','sub wnote','The board could not be read'+(BOARDC.error?' ('+BOARDC.error+')':'')+': these are the cards of this run only.'));
+  if(!n){b.appendChild(el('p','wempty','Nothing is waiting for you.'));b.appendChild(el('p','sub','A card shows here when an agent needs a decision, an access or a fact only you have.'));openPanel('waiting');return}
+  WAIT.forEach(function(c,i){var a=el('article','wcard');a.id='wc'+i;
+    var ref=(c.list_name||nice(c.list))+' #'+c.num;var h=el('h3');h.appendChild(el('span','wref',c.gid?'#'+c.gid:ref));if(c.title)h.appendChild(document.createTextNode(' '+(waitText(c.title)||'')));a.appendChild(h);
+    var cn=wLine('wcan','Cannot:',c.cannot);if(cn)a.appendChild(cn);
+    if(c.reason&&c.reason!==c.cannot){var rs=wLine('wwhy',null,c.reason);a.appendChild(rs)}
+    var q=wLine('wq',null,c.question);if(q)a.appendChild(q);else a.appendChild(el('p','wq wq-none','The card records no question: read it on the board.'));
+    if(c.options.length){var ol=el('ul','wopt');c.options.forEach(function(o){var li=el('li');li.appendChild(el('span','wol',o.label===WH?'withheld':o.label));if(o.done_by)li.appendChild(el('span','wby','done by '+o.done_by));if(o.effect)li.appendChild(el('span','weff',o.effect));ol.appendChild(li)});a.appendChild(ol)}
+    var rc=wLine('wrec','Recommended:',c.recommend);if(rc)a.appendChild(rc);
+    if(c.summary&&c.summary!==c.title){var sm=wLine('wsum','The task:',c.summary);if(sm)a.appendChild(sm)}
+    if(c.facts.length){a.appendChild(el('h4',null,'Facts'));var fu=el('ul','mdl');c.facts.forEach(function(x){fu.appendChild(el('li',x===WH?'wh':null,x===WH?'withheld: it looked like a card or ID number':x))});a.appendChild(fu)}
+    if(c.tried.length){a.appendChild(el('h4',null,'Tried'));var tu=el('ol','mdl');c.tried.forEach(function(t){tu.appendChild(el('li',null,[t.step,t.outcome,t.error].filter(Boolean).join(': ')))});a.appendChild(tu)}
+    if(c.need.length){a.appendChild(el('h4',null,'Needed from you'));var nu=el('ul','mdl');c.need.forEach(function(x){nu.appendChild(el('li',null,x))});a.appendChild(nu)}
+    var dl=el('dl','wmeta');wField(dl,'Class',c.cls);wField(dl,'Rule',c.rule_id);wField(dl,'Blocked by',c.blocker);wField(dl,'Mode',modeWord(c.effective_mode));wField(dl,'Device',c.device);
+    if(c.session)wField(dl,'Session',null,byName[c.session]?linkBtn(c.session,c.session):el('span',null,c.session));
+    if(c.asked_at){var t=Date.parse(c.asked_at);wField(dl,'Asked',isFinite(t)?new Date(t).toLocaleString('en-GB',Object.assign({day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'},TZ)):c.asked_at)}
+    if(c.stopped)wField(dl,'Stopped',c.stopped);a.appendChild(dl);
+    var acts=el('div','wacts');var go=el('a','btn primary','Answer on the board');go.href=c.gid?'/board/'+encodeURIComponent(c.gid):'/board/';go.target='_blank';go.rel='noopener';acts.appendChild(go);
+    var ei=c.esc?ESC.map(function(e){return e.key}).indexOf(c.esc):-1;if(ei>=0){var eb=el('button','btn','Its escalation in this run');eb.type='button';eb.onclick=function(){openEsc(ei)};acts.appendChild(eb)}
+    if(c.source==='run')acts.appendChild(el('span','sub','from this run’s files; the board was not read'));a.appendChild(acts);b.appendChild(a)});
+  openPanel('waiting');if(sc)b.scrollTop=sc}
 function clearClimb(){document.querySelectorAll('.esc[aria-current],.ecard[aria-current]').forEach(function(n){n.removeAttribute('aria-current')})}
 function climb(i){var e=ESC[i],from=e.t-20000,to=(e.td||e.t+110000)+80000;state.playing=false;if(from<state.t)rebuild(from);else advance(from,false);state.t=from;
   clearClimb();var c=$('esc'+i);if(c){c.setAttribute('aria-current','true');c.scrollIntoView({block:'nearest'})}var ec=$('ec'+i);if(ec){ec.setAttribute('aria-current','true');ec.scrollIntoView({block:'nearest'})}
@@ -1249,7 +1283,7 @@ function applyRun(run){if(!run)return;connLine('');var nd=HD.toHarness(run),sel=
   ['unclosed','offline','start','stop','stopped_at','usage','decisions','master_decisions','mother_decisions','escalations','tasks','day','planned','wakes','links','prices','board_at','suspects','day_report','day_report_meta','tokens_md','live','list_names','sessions'].forEach(function(k){D[k]=nd[k]});ESC=D.escalations;
   var fresh=[];nd.sessions.forEach(function(s){if(byName[s.name])fillSession(byName[s.name],s);else fresh.push(addSession(s))});
   fresh.forEach(function(s){if(s.role!=='mother'||s.restart_of||MOTHER_OF[s.list])return;noteMother(s);MCI[s.name]=(MOTHERS.length-1)%4;LISTS.push(s.list)});
-  loadTasks();loadDecisions();LIVE=nd.live;T1=calcT1();BASE=(T1-T0)/80000;buildReplayEvents();
+  loadTasks();loadDecisions();loadWaiting();LIVE=nd.live;T1=calcT1();BASE=(T1-T0)/80000;buildReplayEvents();
   if(LIVE)state.t=T1;else if(wasLive)state.t=T1;
   MAXG=maxPerGroup();
   fresh.forEach(function(s){if(MOTHERS.indexOf(s.name)<0)return;var l=s.list;addQmRow(l,$('qm'));addBlock(s.name,MOTHERS.indexOf(s.name));addSpendRow($('sp-rows'),l,shortList(l),mcOf(s));addTreeGroup(s.name)});
@@ -1303,11 +1337,11 @@ window.addEventListener('hashchange',function(){var rm=location.hash.match(/run=
 function measure(){W=innerWidth;H=innerHeight;G.mob=W<760;placeDocks();DPR=Math.min(devicePixelRatio||1,1.5);cv.width=W*DPR;cv.height=H*DPR;applySize();readPos();bakeScene();req()}
 var rz;window.addEventListener('resize',function(){clearTimeout(rz);rz=setTimeout(measure,120)});
 reduce.addEventListener('change',function(){stopPlay()});
-M=newModel();buildStage();buildTree();buildDocks();buildLegend();M=newModel();modelDirty=true;syncScene();
+M=newModel();buildStage();buildTree();buildDocks();buildLegend();M=newModel();modelDirty=true;syncScene();loadWaiting();setInterval(function(){if(!document.hidden)loadWaiting()},60000);
 viewLabel();buildWf();applyLayout();measure();syncTransport();
 setT(T1,false);setPlayLabel();
 var dl=fromHash();if(dl)select(dl);
-var tm=location.hash.match(/[#&]task=([0-9a-f-]{36})/i);if(tm)openResult(tm[1]);else if(/[#&]view=report\b/.test(location.hash))openDayReport(true);
+var tm=location.hash.match(/[#&]task=([0-9a-f-]{36})/i);if(tm)openResult(tm[1]);else if(/[#&]view=report\b/.test(location.hash))openDayReport(true);else if(/[#&]view=waiting\b/.test(location.hash))renderWaiting();
 syncTime();
 if(LIVE)startLive();
 connectEvents();pollBudget();setInterval(pollBudget,60000);

@@ -493,8 +493,25 @@
       .then(function (x) { var it = (x[0] || [])[0]; if (!it) return null; var name = ((x[1] || []).filter(function (l) { return l.id === it.list_id; })[0] || {}).name || '?'; return { id: it.id, ref: name + ' #' + it.num, title: it.title || '', closed_at: it.completed_at || null, result: it.result || null, card: it.card || null, status: it.status || null }; });
   }
 
+  // HomeOS W4-6: the open Delegate cards for "Waiting for you", read from the board with the reader's own sign-in (RLS: only lists they see),
+  // so a card raised on a PC that is silent now still shows. { loaded, rows: [{ id, gid, num, title, list_id, list_slug, list_name, status,
+  // delegate: ai->delegate, decision: details->decision, body_md }], error }. A database before db/046 has no gid: read again without it.
+  var CARD_COLS = 'id,gid,num,title,list_id,status,body_md,delegate:ai->delegate,decision:details->decision';
+  function cardRows(cols) {
+    return rest('items?select=' + cols + '&ai->delegate->>card=eq.true&ai->delegate->>returned_at=is.null&deleted_at=is.null&status=not.in.(done,cancelled)&order=updated_at.desc&limit=100');
+  }
+  function cards() {
+    return ready.then(function () {
+      return Promise.all([cardRows(CARD_COLS).catch(function (e) { if (e.code === '42703') return cardRows(CARD_COLS.replace('gid,', '')); throw e; }), rest('lists?select=id,slug,name')]);
+    }).then(function (x) {
+      var by = {};
+      (x[1] || []).forEach(function (l) { by[l.id] = l; });
+      return { loaded: true, rows: (x[0] || []).map(function (r) { var l = by[r.list_id] || {}; return Object.assign({}, r, { list_slug: l.slug || null, list_name: l.name || null }); }) };
+    }, function (e) { return { loaded: false, rows: [], error: friendly(e) }; });
+  }
+
   // rpc and ready: the Configurations page (config.js) writes Autonomy, intake and budgets with this origin's sign-in through them
   // #207 opened(): the run this page shows, { device, label } (header, Runs mark, Configurations heading)
   function opened() { return device ? { device: device, label: (devices[device] || {}).label || device } : null; }
-  W.HarnessTransport = { opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
+  W.HarnessTransport = { cards: cards, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();
