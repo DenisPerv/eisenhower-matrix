@@ -202,6 +202,15 @@
     return out.sort((a, b) => String(a.asked_at || "").localeCompare(String(b.asked_at || "")));
   }
 
+  // #26 follow-up (Maksym, 2026-12-20): only the cards of lists switched on (Configurations, Per list, On). on: [slug] read fresh by the
+  // transport (listsOn), or null when it could not be read: then every card shows. A card with no list shows too (nothing to judge it by).
+  function waitingOn(cards, on) {
+    const all = arr(cards);
+    if (!Array.isArray(on)) return { shown: all, hidden: 0, filtered: false };
+    const shown = all.filter((c) => !c.list || on.includes(c.list));
+    return { shown, hidden: all.length - shown.length, filtered: true };
+  }
+
   // W4-8a, Annex P Q10: the one health sentence. counts: the run's counts (doctor, stalls); cards: open cards waiting for the person;
   // fresh: { at, fail_at, fail, silent } from the transport (the device's last push, its error, a silent PC); live: stalls count only while
   // the day runs (a closed day's stalls are history). hm: ms -> "HH:MM". { text, problems, needs }: "Harness ok · data from 12:41" or
@@ -247,5 +256,5 @@
     return wrap;
   }
 
-  return { KIND_KEYS, LOCAL_HINT, healthLine, waitingCards, recommendOf, cardEntry, fileMeta, jsonMeta, normMeta, pickMeta, metaLine, reportWithMeta, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
+  return { KIND_KEYS, LOCAL_HINT, healthLine, waitingCards, waitingOn, recommendOf, cardEntry, fileMeta, jsonMeta, normMeta, pickMeta, metaLine, reportWithMeta, tokOf, listOfMother, controlsFor, continueUrl, spendAt, stateAt, toHarness, gateControl };
 });
