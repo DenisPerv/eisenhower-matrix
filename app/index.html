@@ -1221,7 +1221,9 @@ function cardHTML(t, i, ro, row) {
   if (wt.length) meta += `<span class="badge wt" title="Waiting for ${esc(wt.map(x => ref(x) + ' ' + x.title).join(', '))}"><span aria-hidden="true">Wait&nbsp;</span><span class="vh">Waiting for </span>${wt.length}</span>`;
   if (pg) meta += `<span class="badge pg"><span class="vh">Subtasks done: </span>${pg.done}/${pg.total}<i aria-hidden="true" style="--p:${Math.round(100 * pg.done / pg.total)}%"></i></span>`;
   if (lowConf(t)) meta += `<span class="badge" title="Added by an assistant with low confidence${t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : ''}">To check</span>`;
-  if (C.awaitingCheck(t)) meta += '<span class="badge st">waits for your check</span>';
+  const pw = C.personWaits(t); /* #26 follow-up: only while the person still owes the newest answer; an answered check shows nothing */
+  if (pw) meta += '<span class="badge st">' + (pw === 'check' ? 'waits for your check' : 'waits for your answer') + '</span>';
+  else if (C.awaitingCheck(t)) { /* answered: no label until settle.js moves it */ }
   else if (C.awaitingDeploy(t)) meta += '<span class="badge st">waits for its deploy</span>';
   else if (t.status && t.status !== 'open') meta += `<span class="badge st">${esc(t.status)}</span>`;
   { const lv = C.leaseView(t, Date.now()); if (lv) meta += '<span class="badge st' + (lv.stale ? ' stale' : '') + '" title="' + esc(lv.line) + '">' + esc(lv.chip) + '</span>'; }   /* web: cardHtml W4-3 */
@@ -1588,9 +1590,12 @@ function openTask(id, swap, draft) {
   /* web: openTask planHtml (HomeOS W4-2, db/052): Approve plan for a household person who may edit the task, a fallback when no master runs */
   const planV = draft ? null : C.planReadyOf(t);
   /* web: planQ (HomeOS wave 5 #14): on a card that asks questions the approval is one more question of Decision needed, sent by Send answer */
-  const planQ = TS.dq && planV && !ro && me() && me().is_household && !TS.dq.answered && TS.dq.can ? C.planQuestion(planV) : null;
+  /* #26 follow-up (web: planOpt): a card option that approves this plan version asks once; picking it runs approve_plan */
+  const planOpt = TS.dq && planV && !ro && me() && me().is_household ? C.planOptionOf(TS.dq.qs, planV) : null;
+  if (planOpt) TS.dq.planOpt = planOpt;
+  const planQ = TS.dq && planV && !planOpt && !ro && me() && me().is_household && !TS.dq.answered && TS.dq.can ? C.planQuestion(planV) : null;
   if (planQ) { TS.dq.qs0 = TS.dq.qs; TS.dq.qs = TS.dq.qs.concat([planQ]); TS.dq.planQ = planQ; }
-  const planHtml = planV && !ro && me() && me().is_household && !planQ ? `<div class="field fdec" role="group" aria-labelledby="t-pa-l"><span class="flabel" id="t-pa-l">Plan v${planV} ready</span><p class="hint">${esc(C.PLAN_APPROVE_HINT)}</p><p class="hint" id="t-pa-s" role="status" hidden></p><div class="fdec-b"><button type="button" class="btn primary" data-act="t-approve">Approve plan v${planV}</button></div></div>` : '';
+  const planHtml = planV && !ro && me() && me().is_household && !planQ && !planOpt ? `<div class="field fdec" role="group" aria-labelledby="t-pa-l"><span class="flabel" id="t-pa-l">Plan v${planV} ready</span><p class="hint">${esc(C.PLAN_APPROVE_HINT)}</p><p class="hint" id="t-pa-s" role="status" hidden></p><div class="fdec-b"><button type="button" class="btn primary" data-act="t-approve">Approve plan v${planV}</button></div></div>` : '';
   /* the sheet draws cardLayout.zones.task (web: the task window's sections): C.taskLayoutView gives the sections in order, each section's
      cells stacked into one column here. A block this page has no field for (format) is skipped; a hidden block, or a field the layout does not
      place, is still rendered inside a hidden box, so Save keeps its value. Tags: one block per tag list (tl:<id>), starred lists first */
@@ -1716,7 +1721,7 @@ function dqReady() { const Q = TS && TS.dq, b = $('#t-dq [data-act="t-dq-send"]'
 async function sendDq(v) {
   const Q = TS && TS.dq; if (!Q || TS.ro) return;
   if (v === 1 && !dqComplete(Q)) return;
-  const st = TS, own = Q.qs0 || Q.qs, pa = Q.planQ && v === 1 ? C.planAnswer(Q.planQ, dqAnswer(Q, Q.qs.length - 1)) : null;
+  const st = TS, own = Q.qs0 || Q.qs, pa = Q.planQ && v === 1 ? C.planAnswer(Q.planQ, dqAnswer(Q, Q.qs.length - 1)) : Q.planOpt && v === 1 && dqAnswer(Q, Q.planOpt.qi) === Q.qs[Q.planOpt.qi].options[Q.planOpt.oi] ? { approve: true } : null;
   /* web: sendDec. The plan question answered Approve: approve_plan first (the task must be open and unchanged), then the answers */
   if (pa && pa.approve) {
     const hn = $('#t-dq-hint');

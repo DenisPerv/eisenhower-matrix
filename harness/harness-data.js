@@ -184,7 +184,8 @@
     return { question: "Check the result: Accept, or Needs changes with what to change.", summary: done ? done.replace(/\s+/g, " ").slice(0, 600) : null,
       facts: how ? how.split("\n").map((l) => l.replace(/^[-*]\s+/, "").trim()).filter(Boolean).slice(0, 8) : [] };
   }
-  function waitingCards(board, esc) {
+  // waits(row): optional, whether the person still owes the newest answer (the transport's core personWaits, the board's label rule)
+  function waitingCards(board, esc, waits) {
     const out = [], seen = {}, byKey = {};
     const key = (list, n) => String(list || "") + "#" + String(n == null ? "" : n);
     for (const e of esc || []) if (e && e.card) byKey[key(e.list, e.n)] = e;
@@ -194,6 +195,7 @@
       const check = !!dec && dec.kind === "check" && dec.answer !== 0 && dec.answer !== 1;
       const card = !!(r && r.delegate && r.delegate.card === true && !r.delegate.returned_at);
       if (!r || !(check || card || r.quadrant === "C")) continue;
+      if (typeof waits === "function" && !waits(r)) continue;   // answered (or an older round): no longer waiting, as on the board
       const k = key(r.list_slug, r.num), e = byKey[k], c = e && !check ? cardEntry(e.card, {}) : null;
       const x = cardEntry(check ? checkOf(r.check_body) : card ? r.delegate : {}, { kind: check ? "check" : card ? "delegate" : "task", key: k, source: "board", id: r.id || null, gid: r.gid != null ? String(r.gid) : null, num: r.num, list: r.list_slug || null, list_name: r.list_name || null, title: str(r.title, 300) });
       if (!x.recommend) x.recommend = recommendOf(r.body_md);
