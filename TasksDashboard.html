@@ -1931,7 +1931,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   // D95: the check lives on the task itself (no separate "Check:" item); checkCard is the legacy separate card (stored order, no reordering)
   const inPlaceCheck = t => decisionKind(t) === 'check' && t.details.decision.in_place === true;
   const checkCard = t => decisionKind(t) === 'check' && !inPlaceCheck(t);
-  const checkWaitNote = t => inPlaceCheck(t) ? 'Waits for your check: answer it here (Accept or Needs changes).' : 'Waits for your check: answer its check card.';
+  const checkWaitNote = t => personWaits(t) !== 'check' && inPlaceCheck(t) ? 'Answered: the task moves on the master\'s next check.' : inPlaceCheck(t) ? 'Waits for your check: answer it here (Accept or Needs changes).' : 'Waits for your check: answer its check card.';
   // D95 / defect 2: accepted, waiting for the harness to release and deploy it
   const awaitingDeploy = t => !!t && t.status === 'waiting' && isPlain(t.ai) && isPlain(t.ai.deploy) && t.ai.deploy.state === 'pending';
 
