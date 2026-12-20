@@ -52,3 +52,8 @@ test('board and phone use the rules for the label and the one approval question'
   assert.match(app, /const pw = C\.personWaits\(t\)/);
   assert.match(app, /C\.planOptionOf\(TS\.dq\.qs, planV\)/);
 });
+
+test('checkWaitNote: an answered in-place check says it was answered, not "Waits for your check" (live check #13427)', () => {
+  assert.match(C.checkWaitNote(check()), /answer it here/);
+  assert.equal(C.checkWaitNote(check({ details: { decision: { kind: 'check', in_place: true, answer: 1 } } })), "Answered: the task moves on the master's next check.");
+});
