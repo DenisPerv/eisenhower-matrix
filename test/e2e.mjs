@@ -1347,7 +1347,7 @@ async function gUi() {
     for (const v of ['matrix', 'review']) { await T.click(`[data-view=${v}]`); await sleep(300); check(G, `${who}: no horizontal scroll at 390 px (${v})`, await T.ev('document.documentElement.scrollWidth<=innerWidth'), await T.ev('document.documentElement.scrollWidth+" / "+innerWidth')); }
     await T.click('[data-view=matrix]');
     check(G, `${who}: no card overflows at 390 px (round 4: the small card's second line)`, await T.ev('[...document.querySelectorAll(".card")].every(c=>c.scrollWidth<=c.clientWidth+1)'),
-      await T.ev(`(()=>{const c=${r4c};return c?Math.round(c.getBoundingClientRect().height)+' px high (round-4 card)':'no round-4 card'})()`));
+      await T.ev(`(()=>{const c=${r4c};const o=[...document.querySelectorAll('.card')].filter(x=>x.scrollWidth>x.clientWidth+1).slice(0,3).map(x=>{const r=x.getBoundingClientRect();const e=[...x.querySelectorAll('*')].filter(y=>!y.children.length&&y.getBoundingClientRect().right>r.right+1).slice(0,3).map(y=>y.className+'='+y.textContent.trim().slice(0,24));return x.textContent.trim().slice(0,30)+' ['+e.join(', ')+']'});return (c?Math.round(c.getBoundingClientRect().height)+' px high (round-4 card)':'no round-4 card')+(o.length?'; overflowing: '+o.join(' | '):'')})()`));
     await T.size(1440, 900);
     check(G, `${who}: ${onlyHosts()}`, !strayHosts(T.hosts, SUPA, ORIGIN).length, [...T.hosts].join(', '));
     check(G, `${who}: no console errors`, !T.errors.length, T.errors.slice(0, 2).join(' / '));
