@@ -4540,7 +4540,7 @@ async function loadAll() {
   // filterLists (2026-12-20): a row that still holds the Lists selection in filters.lists gets both keys written now, so a later write of
   // another filter (filters without lists) cannot drop the selection before the person touches the Lists filter
   const flMove = prefsBase && !Array.isArray(prefs.json[0].prefs && prefs.json[0].prefs.filterLists);
-  if (flMove) { delete prefsBase.filterLists; delete prefsBase.filters; }
+  if (flMove) { delete prefsBase.filterLists; delete prefsBase.filters; lastWritten = null; }   // lastWritten: else the write is skipped as unchanged
   if (!prefsExists || mig || flMove) savePrefsSoon();
   startPolling();
   flushAll();
