@@ -1192,6 +1192,7 @@ a.fcont{font:600 13px/1 var(--ui);text-decoration:none;white-space:nowrap}a.fcon
 .rt.fraw{display:block;width:100%;box-sizing:border-box;resize:vertical;font:400 14px/1.5 var(--font);color:var(--ink)}.rt.fraw[hidden]{display:none}
 .fans{margin-top:var(--s2)}.fans .rt.fraw{min-height:72px;margin-top:4px}
 .tb.check{border-color:var(--accent-line);background:var(--accent-bg);color:var(--accent-ink)}
+@media (max-width:700px){.tb.pw .wl{display:none}}
 button.ar-open,button.lm-open{all:unset;cursor:pointer;text-decoration:underline;text-decoration-color:var(--hair2);text-underline-offset:2px}button.ar-open:hover,button.lm-open:hover{text-decoration-color:currentColor}button.ar-open:focus-visible,button.lm-open:focus-visible{outline:2px solid var(--accent-line);outline-offset:2px}
 .ro-task{min-width:min(640px,calc(100vw - 72px))}.ro-title{font:500 15px/1.35 var(--ui);margin-top:var(--s2)}
 @media (max-width:519px){.fbar .fwho{margin-left:0;justify-content:flex-start;flex-basis:100%}
@@ -4901,7 +4902,7 @@ function cardHtml(t, q, g) {
   const lv = C.leaseView(t, Date.now());   // W4-3: the holder chip
   const ogc = g && g.depth ? C.originOf(t) : null;   // W4-5b: an agent-made child drawn under its parent carries its reason
   const badges = '<span class="tbs">' + linkBadges + (lv ? '<span class="tb lease' + (lv.stale ? ' stale' : '') + '" title="' + esc(lv.line) + '">' + esc(lv.chip) + '</span>' : '') + (ogc && ogc.reason ? '<span class="tb why" title="' + esc(ogc.line) + '">' + esc(ogc.reason) + '</span>' : '') + (lowConf(t) ? '<span class="tb ai" title="Added by an assistant with low confidence' + (t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : '') + '; check it">check</span>' : '') +
-    ((pw => pw === 'check' ? '<span class="tb check">waits for your check</span>' : pw === 'answer' ? '<span class="tb check">waits for your answer</span>' : '')(C.personWaits(t)) || (C.awaitingCheck(t) ? '' : C.awaitingDeploy(t) ? '<span class="tb check">waits for its deploy</span>' : t.status !== 'open' && !C.CLOSED.includes(t.status) ? '<span class="tb">' + esc(t.status.replace('_', ' ')) + '</span>' : '')) +
+    ((pw => pw ? '<span class="tb check pw"><span class="wl">waits for </span>your ' + (pw === 'check' ? 'check' : 'answer') + '</span>' : '')(C.personWaits(t)) || (C.awaitingCheck(t) ? '' : C.awaitingDeploy(t) ? '<span class="tb check">waits for its deploy</span>' : t.status !== 'open' && !C.CLOSED.includes(t.status) ? '<span class="tb">' + esc(t.status.replace('_', ' ')) + '</span>' : '')) +
     (t.category !== 'task' && C.showSource(L, st.list !== 'all') ? '<span class="tb">' + esc(CATS[t.category] ? CATS[t.category].name : t.category) + '</span>' : '') + '</span>';
   const num = L.number ? '<button class="ref" data-copy="' + t.id + '" aria-label="Copy number ' + ref(t) + '">' + ref(t) + '</button>' : '<span></span>';
   const tagIds = cardTags(t);
