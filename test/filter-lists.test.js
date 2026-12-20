@@ -21,3 +21,13 @@ test('a write of another filter carries no list selection: filters has no lists,
   const d = C.prefsDiff(base, next);
   assert.deepEqual(Object.keys(d.patch), ['filters'], 'Mine on writes only filters; the lists another device chose stay');
 });
+
+test('a row from before filterLists is moved on the first load: both keys are written at once', () => {
+  const web = fs.readFileSync(path.join(__dirname, '..', 'TasksDashboard.html'), 'utf8');
+  assert.match(web, /const flMove = prefsBase && !Array\.isArray\(prefs\.json\[0\]\.prefs && prefs\.json\[0\]\.prefs\.filterLists\);/);
+  assert.match(web, /if \(flMove\) \{ delete prefsBase\.filterLists; delete prefsBase\.filters; \}/);
+  assert.match(web, /if \(!prefsExists \|\| mig \|\| flMove\) savePrefsSoon\(\);/);
+  // what that write sends: filterLists with the old selection, filters without lists
+  const p = C.prefsFromRow({ filters: { lists: ['a', 'b'], mine: true } });
+  assert.deepEqual(p.filters.lists, ['a', 'b']);
+});

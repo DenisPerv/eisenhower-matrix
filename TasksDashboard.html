@@ -4537,7 +4537,11 @@ async function loadAll() {
   // the base of the next key diff: what the row holds as this version reads it (a migration's keys and a missing row go out)
   prefsBase = prefsExists ? JSON.parse(prefsText()) : null;
   if (prefsBase && mig) Object.keys(mig).forEach(k => { delete prefsBase[k]; });
-  if (!prefsExists || mig) savePrefsSoon();
+  // filterLists (2026-12-20): a row that still holds the Lists selection in filters.lists gets both keys written now, so a later write of
+  // another filter (filters without lists) cannot drop the selection before the person touches the Lists filter
+  const flMove = prefsBase && !Array.isArray(prefs.json[0].prefs && prefs.json[0].prefs.filterLists);
+  if (flMove) { delete prefsBase.filterLists; delete prefsBase.filters; }
+  if (!prefsExists || mig || flMove) savePrefsSoon();
   startPolling();
   flushAll();
   if (C.welcomeDue({ welcomeVersion }) && me.kind === 'human') showWelcome();
