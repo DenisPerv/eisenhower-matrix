@@ -287,7 +287,12 @@ async function cleanup() {
     const d = await MK.rest('PATCH', `items?list_id=eq.${l.id}&deleted_at=is.null`, { deleted_at: new Date().toISOString() }, { Prefer: 'return=representation' });
     const a = await MK.rest('PATCH', 'lists?id=eq.' + l.id, { archived_at: new Date().toISOString() }, { Prefer: 'return=representation' });
     rows.push(`| cleanup | ${l.slug || l.id}: ${d.ok ? d.json.length : 'n/a'} items soft-deleted, list archived | ${a.ok && a.json.length === 1 ? 'pass' : 'FAIL'} | |`);
-    if (l !== ST) leftovers.push(`archived test list ${l.slug} (${l.name})`);
+    if (l === ST) continue;
+    // HomeOS #26 follow-up (Maksym 2026-12-20, "you made test lists and did not delete them"): a list this run made is deleted for good
+    // (db/029 delete_archived_list, with its items); only one it could not delete is left, archived, and named
+    const del = a.ok ? await MK.rest('POST', 'rpc/delete_archived_list', { p_list: l.id }) : null;
+    rows.push(`| cleanup | ${l.slug || l.id}: deleted for good | ${del && del.ok ? 'pass' : 'FAIL'} | ${del && !del.ok ? String(del.err.message).replace(/\|/g, '/') : ''} |`);
+    if (!del || !del.ok) leftovers.push(`archived test list ${l.slug} (${l.name})`);
   }
   // round 3: test tag lists (Tags window) are archived; nothing is deleted
   for (const tl of testTagLists) {
@@ -2250,6 +2255,20 @@ async function gFiltersBody(G) {
     await T.ev('(document.body.click(),true)');
     await T.click('#barmenu'); await T.click('[data-bardefault]'); await T.ev('(document.body.click(),true)');
   }
+  // HomeOS #26 follow-up (Maksym 2026-12-20, "the Lists filter is not remembered"): the selection is the top-level key filterLists, it survives a
+  // reload, and a write of another filter (another device, another tab) leaves it alone. cleanup() puts both keys back.
+  const prefRow = async () => ((await MK.rest('GET', 'preferences?select=prefs&profile_id=eq.' + MK.uid + '&app=eq.tasksdashboard')).json || [])[0]?.prefs || {};
+  await pick(T, 'all');
+  await T.click('#lists'); await T.wait('!!document.querySelector("[data-flist=\\"' + ST.id + '\\"]")', 6000);
+  if (await T.ev('document.querySelector("[data-flist=\\"' + ST.id + '\\"]").getAttribute("aria-pressed")!=="true"')) await T.click('[data-flist="' + ST.id + '"]');
+  await T.ev('(document.body.click(),true)');
+  const saved = await until(async () => { const r = await prefRow(); return Array.isArray(r.filterLists) && r.filterLists.includes(ST.id) ? r : null; }, 8000);
+  check(G, 'Lists filter: the selection is saved as its own key filterLists, not inside filters', !!saved && !(saved.filters && 'lists' in saved.filters), JSON.stringify(saved ? { fl: saved.filterLists, f: saved.filters } : null).slice(0, 160));
+  await mergeKeys(MK, { filters: Object.assign({}, (saved || {}).filters, { mine: false, due: 'any' }) });
+  const flKept = await prefRow();
+  check(G, 'Lists filter: a write of the other filters (another device) leaves filterLists alone', Array.isArray(flKept.filterLists) && flKept.filterLists.includes(ST.id), JSON.stringify(flKept.filterLists));
+  await T.reload(); await T.ready();
+  check(G, 'Lists filter: after a reload the button still names the chosen list', await T.ev('(()=>{const b=document.getElementById("lists");return !!b&&!/^Lists$/.test(b.textContent.trim())})()'), await T.ev('(document.getElementById("lists")||{}).textContent||""'));
   check(G, 'no console errors on these screens', T.errors.length === errs, T.errors.slice(errs).join(' / '));
   await T.close();
 }

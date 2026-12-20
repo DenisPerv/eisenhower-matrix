@@ -2539,6 +2539,9 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
     if (Number.isInteger(raw.tagListOrderV) && raw.tagListOrderV >= 0 && raw.tagListOrderV <= 1000) p.tagListOrderV = raw.tagListOrderV;
     if (strs(raw.tagListFavs)) p.tagListFavs = [...new Set(raw.tagListFavs.filter(tlOk))];
     p.filters = readFilters(raw.filters);
+    // HomeOS #26 follow-up (Maksym 2026-12-20, "the Lists filter is not remembered"): the Lists selection is its own top-level key, so a
+    // write of any other filter (another tab, device or the e2e cleanup) never carries an old list selection; a row from before keeps filters.lists
+    if (strs(raw.filterLists)) p.filters.lists = [...new Set(raw.filterLists)];
     p.filterBar = readFilterBar(raw.filterBar);
     if (Number.isInteger(raw.filterBarV) && raw.filterBarV >= 0 && raw.filterBarV <= 1000) p.filterBarV = raw.filterBarV;
     p.listBar = readListBar(raw.listBar);
@@ -4790,7 +4793,7 @@ const collectPrefs = () => ({
   axes: window.tdAxes && window.tdAxes.get ? window.tdAxes.get() : { fx: 0.5, fy: 0.5 },
   menuCollapsed: QS.filter(q => st.collapsed.has(q)), cards: { mode: st.cardMode, flipped: [...st.flip] }, settings: Object.assign({}, settings),
   cardLayout: JSON.parse(JSON.stringify(cardLayout)), welcomeSeen, welcomeVersion, tagListOrder: tagListOrder.slice(), tagListOrderV, tagListFavs: tagListFavs.slice(), taskSwitcher, saveCloses,
-  filters: { mine: st.mine, due: st.due, from: st.dueFrom, to: st.dueTo, tags: [...st.tags], cats: [...st.cats], lists: [...st.lists], low: st.lowc }, filterBar: st.bar ? st.bar.slice() : null, filterBarV: C.FILTER_BAR_V,
+  filters: { mine: st.mine, due: st.due, from: st.dueFrom, to: st.dueTo, tags: [...st.tags], cats: [...st.cats], low: st.lowc }, filterLists: [...st.lists], filterBar: st.bar ? st.bar.slice() : null, filterBarV: C.FILTER_BAR_V,
   listBar: LB ? JSON.parse(JSON.stringify(LB)) : null, searchRow,
 });
 const prefsText = () => JSON.stringify(collectPrefs());

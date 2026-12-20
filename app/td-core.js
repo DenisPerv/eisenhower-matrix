@@ -863,6 +863,9 @@
     if (Number.isInteger(raw.tagListOrderV) && raw.tagListOrderV >= 0 && raw.tagListOrderV <= 1000) p.tagListOrderV = raw.tagListOrderV;
     if (strs(raw.tagListFavs)) p.tagListFavs = [...new Set(raw.tagListFavs.filter(tlOk))];
     p.filters = readFilters(raw.filters);
+    // HomeOS #26 follow-up (Maksym 2026-12-20, "the Lists filter is not remembered"): the Lists selection is its own top-level key, so a
+    // write of any other filter (another tab, device or the e2e cleanup) never carries an old list selection; a row from before keeps filters.lists
+    if (strs(raw.filterLists)) p.filters.lists = [...new Set(raw.filterLists)];
     p.filterBar = readFilterBar(raw.filterBar);
     if (Number.isInteger(raw.filterBarV) && raw.filterBarV >= 0 && raw.filterBarV <= 1000) p.filterBarV = raw.filterBarV;
     p.listBar = readListBar(raw.listBar);
