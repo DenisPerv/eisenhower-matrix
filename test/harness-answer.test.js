@@ -71,6 +71,19 @@ test('afterApproval: approve_plan appended its line inside ## Your answer; the a
   assert.equal(a.fields, null);
 });
 
+test('check card (waits for your check): Accept writes only the answer, Needs changes takes the optional text; nothing closes it', () => {
+  const chk = row({ status: 'waiting', body_md: 'Task\n\n' + C.ANSWER_HEADING + '\n' + C.ANSWER_PROMPT, details: { decision: { v: 1, kind: 'check', in_place: true, label_1: 'Accept', label_0: 'Needs changes', answer: null } } });
+  const m = R.answerModel(chk, C, HOUSE);
+  assert.deepEqual([m.mode, m.check, m.free, m.questions.length], ['form', true, true, 0]);
+  const a = R.answerPlan(chk, { value: 1, free: 'ignored text' }, C, HOUSE, NOW);
+  assert.equal(a.body, null, 'Accept writes no text: text with no button would count as Needs changes');
+  assert.deepEqual([a.fields.details.decision.answer, a.fields.status], [1, undefined], 'an in-place check is not closed by the page; settle.js moves it');
+  const n = R.answerPlan(chk, { value: 0, free: 'add the link' }, C, HOUSE, NOW);
+  assert.equal(n.body, C.setAnswer(chk.body_md, 'add the link'));
+  assert.equal(n.fields.details.decision.answer, 0);
+  assert.equal(R.answerPlan(chk, { value: 0 }, C, HOUSE, NOW).error, undefined, 'Needs changes without text is allowed, as on the board');
+});
+
 test('answerPlan: Decline writes the board decline text; a two-answer card gets answerDecision (status done, who, when)', () => {
   const dec = { decision: { kind: 'delegate', label_1: 'Send answer', label_0: 'Decline', answer: null } };
   const p = R.answerPlan(row({ details: dec }), { decline: { reason: 'not now' } }, C, HOUSE, NOW);

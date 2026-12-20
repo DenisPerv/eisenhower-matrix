@@ -256,10 +256,10 @@
     if (dec && dec.answer !== null) return { mode: 'answered', text: (dec.answer ? dec.label_1 : dec.label_0) + (ans && ans.text ? ': ' + ans.text : '') };
     if (!dec && ans && ans.text) return { mode: 'answered', text: ans.text };
     if (dec && dec.applied_at) return { mode: 'answered', text: 'Answered and applied.' };
-    var qs0 = card ? card.questions : [];
+    var qs0 = card ? card.questions : [], isCheck = C.decisionKind ? C.decisionKind(t) === 'check' : false;
     var planV = C.planReadyOf(t), planQ = planV && who && who.is_household && card ? C.planQuestion(planV) : null;
     if (!qs0.length && !dec && !ans) return { mode: 'board', why: 'this card has no answer place: open it on the board' };
-    return { mode: 'form', questions: qs0.concat(planQ ? [planQ] : []), own: qs0.length, plan: planV || null, planQ: !!planQ, dec: dec ? { label_1: dec.label_1, label_0: dec.label_0 } : null, free: !qs0.length && !dec && !!ans, cls: card && card.cls ? card.cls : '' };
+    return { mode: 'form', questions: qs0.concat(planQ ? [planQ] : []), own: qs0.length, plan: planV || null, planQ: !!planQ, dec: dec ? { label_1: dec.label_1, label_0: dec.label_0 } : null, free: !qs0.length && !!ans && (!dec || isCheck), check: isCheck, cls: card && card.cls ? card.cls : '' };
   }
   // the answer of a question: an option's text, or the own answer (always for a question without options); '' = not answered.
   // a: { pick: index | 'own', own: text }. A bare yes/no card's question is answered by its first button (C.bareAnswer)
@@ -279,13 +279,13 @@
     var got = qs.map(function (q, i) { return answerOfQ(C, q, (inp.answers || [])[i], m.dec); });
     var pa = m.planQ ? C.planAnswer(qs[qs.length - 1], got[qs.length - 1]) : null, text = '';
     if (decl) text = own.length || m.free ? C.decisionAnswerText(own, [], { reason: decl.reason }) : '';
-    else if (m.free) text = String(inp.free || '').trim();
+    else if (m.free) text = m.check && value === 1 ? '' : String(inp.free || '').trim();   // a check: text with no button counts as Needs changes, so Accept writes none
     else {
       if (got.some(function (x) { return !x; })) return { error: qs.length > 1 ? 'Answer every question first.' : 'Pick an answer first.' };
       text = C.decisionAnswerText(own, got.slice(0, own.length));
       if (pa && pa.line) text = (text ? text + '\n' : '') + pa.line;
     }
-    if (m.free && !decl && !text) return { error: 'Write your answer first.' };
+    if (m.free && !m.dec && !decl && !text) return { error: 'Write your answer first.' };
     var body = text ? C.setAnswer(t.notes, text) : null;
     var fields = value !== null ? C.answerDecision(t, value, who && who.handle, nowIso) : null;
     if (value !== null && !fields) return { error: 'This card cannot take an answer any more: open it on the board.' };
@@ -637,9 +637,16 @@
   // so a card raised on a PC that is silent now still shows. { loaded, rows: [{ id, gid, num, title, list_id, list_slug, list_name, status,
   // delegate: ai->delegate, decision: details->decision, body_md }], error }. A database before db/046 has no gid: read again without it.
   // #26: version, details and ai->approval too, so the card can be answered here with the board's rules (answerModel)
-  var CARD_COLS = 'id,gid,num,title,list_id,status,version,body_md,details,delegate:ai->delegate,approval:ai->approval,decision:details->decision';
+  var CARD_COLS = 'id,gid,num,title,list_id,status,quadrant,version,body_md,details,delegate:ai->delegate,approval:ai->approval,decision:details->decision,check_body:ai->check->>card_body';
+  // #26 follow-up (Maksym 2026-12-20, "the numbers do not match"): the same set as the board's Delegate quadrant: open Delegate cards, open
+  // check cards (details.decision kind check, not answered: "waits for your check") and any other open task stored in quadrant C
+  var OPEN = '&deleted_at=is.null&status=not.in.(done,cancelled)&order=updated_at.desc';
   function cardRows(cols) {
-    return rest('items?select=' + cols + '&ai->delegate->>card=eq.true&ai->delegate->>returned_at=is.null&deleted_at=is.null&status=not.in.(done,cancelled)&order=updated_at.desc&limit=100');
+    return Promise.all([
+      rest('items?select=' + cols + '&ai->delegate->>card=eq.true&ai->delegate->>returned_at=is.null' + OPEN + '&limit=100'),
+      rest('items?select=' + cols + '&details->decision->>kind=eq.check&details->decision->>answer=is.null' + OPEN + '&limit=100'),
+      rest('items?select=' + cols + '&quadrant=eq.C' + OPEN + '&limit=200')
+    ]).then(function (x) { var seen = {}; return [].concat(x[0] || [], x[1] || [], x[2] || []).filter(function (r) { if (!r || seen[r.id]) return false; seen[r.id] = 1; return true; }); });
   }
   function cards() {
     return ready.then(function () {

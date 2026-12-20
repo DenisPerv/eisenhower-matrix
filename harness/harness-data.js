@@ -177,18 +177,29 @@
       recommend: str(d.recommend, 600), cls: str(d.class, 12), rule_id: str(d.rule_id, 80), effective_mode: str(d.effective_mode, 40), blocker: str(d.blocker, 20), stopped: str(d.stopped, 600),
       facts: arr(d.facts).map((x) => str(x, 600)).filter(Boolean), tried, need, device: str(d.device, 60) || str(d.host, 60), session: str(d.session, 120), asked_at: str(d.at, 40), yesno: !!d.yesno }, extra);
   }
+  // a check card's "## What was done" and "## How to check it" (ai.check.card_body) as the entry's summary and facts
+  function checkOf(body) {
+    const s = String(body || ""), sec = (h) => { const m = new RegExp("(?:^|\\n)## " + h + "[^\\n]*\\n([\\s\\S]*?)(?=\\n## |$)").exec(s); return m ? m[1].trim() : ""; };
+    const done = sec("What was done"), how = sec("How to check it");
+    return { question: "Check the result: Accept, or Needs changes with what to change.", summary: done ? done.replace(/\s+/g, " ").slice(0, 600) : null,
+      facts: how ? how.split("\n").map((l) => l.replace(/^[-*]\s+/, "").trim()).filter(Boolean).slice(0, 8) : [] };
+  }
   function waitingCards(board, esc) {
     const out = [], seen = {}, byKey = {};
     const key = (list, n) => String(list || "") + "#" + String(n == null ? "" : n);
     for (const e of esc || []) if (e && e.card) byKey[key(e.list, e.n)] = e;
     for (const r of arr(board && board.rows ? board.rows : board)) {
-      if (!r || !r.delegate || r.delegate.card !== true || r.delegate.returned_at) continue;
-      const k = key(r.list_slug, r.num), e = byKey[k], c = e ? cardEntry(e.card, {}) : null;
-      const x = cardEntry(r.delegate, { key: k, source: "board", id: r.id || null, gid: r.gid != null ? String(r.gid) : null, num: r.num, list: r.list_slug || null, list_name: r.list_name || null, title: str(r.title, 300) });
+      // #26 follow-up: the board's Delegate quadrant: an open Delegate card, an open check card, or another open task stored in C
+      const dec = r && r.decision && typeof r.decision === "object" ? r.decision : null;
+      const check = !!dec && dec.kind === "check" && dec.answer !== 0 && dec.answer !== 1;
+      const card = !!(r && r.delegate && r.delegate.card === true && !r.delegate.returned_at);
+      if (!r || !(check || card || r.quadrant === "C")) continue;
+      const k = key(r.list_slug, r.num), e = byKey[k], c = e && !check ? cardEntry(e.card, {}) : null;
+      const x = cardEntry(check ? checkOf(r.check_body) : card ? r.delegate : {}, { kind: check ? "check" : card ? "delegate" : "task", key: k, source: "board", id: r.id || null, gid: r.gid != null ? String(r.gid) : null, num: r.num, list: r.list_slug || null, list_name: r.list_name || null, title: str(r.title, 300) });
       if (!x.recommend) x.recommend = recommendOf(r.body_md);
       if (c) for (const f of ["device", "session", "rule_id", "cls", "effective_mode", "recommend", "question", "cannot", "summary"]) if (!x[f] && c[f]) x[f] = c[f];
       if (c) for (const f of ["facts", "tried", "options", "need"]) if (!x[f].length && c[f].length) x[f] = c[f];
-      if (r.decision && r.decision.label_1 && !x.options.length) x.options = [{ label: str(r.decision.label_1, 80) }, { label: str(r.decision.label_0, 80) }].filter((o) => o.label);
+      if (!check && r.decision && r.decision.label_1 && !x.options.length) x.options = [{ label: str(r.decision.label_1, 80) }, { label: str(r.decision.label_0, 80) }].filter((o) => o.label);
       x.esc = e ? e.key : null;
       seen[k] = 1; out.push(x);
     }
