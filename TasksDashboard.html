@@ -2330,6 +2330,31 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
   // the original task while it waits for its check (card contract 2): the data decides, not the tag
   const awaitingCheck = t => !!t && t.status === 'waiting' && isPlain(t.ai) && isPlain(t.ai.check) && t.ai.check.settled_n !== t.ai.check.n;
+  // HomeOS #26 follow-up (Maksym, 2026-12-20): the label "waits for your check" / "waits for your answer" shows only while the person still
+  // owes the newest answer. 'check': a check round not settled and not answered (details.decision.answer null); 'answer': an open Delegate
+  // card whose newest block has no answer (no button answer, nothing under the last ## Your answer - an Approved line counts); else null.
+  // An older round never counts: its answer sits in an "## Answer (read …)" block and a new card opens a new, empty ## Your answer.
+  function personWaits(t) {
+    if (!t || CLOSED.includes(t.status)) return null;
+    const d = isPlain(t.details) && isPlain(t.details.decision) ? t.details.decision : null;
+    const btn = !!d && (d.answer === 0 || d.answer === 1);
+    if (awaitingCheck(t)) return d && d.kind === 'check' && btn ? null : 'check';
+    const dl = isPlain(t.ai) && isPlain(t.ai.delegate) ? t.ai.delegate : null;
+    if (!dl || dl.card !== true || dl.returned_at) return null;
+    if (btn && !d.applied_at) return null;
+    const a = answerSection(t.notes);
+    return a && a.text ? null : 'answer';
+  }
+  // HomeOS #26 follow-up: a card option that is itself the approval of plan v<n> ("Go on with plan v3: press Approve plan v3"). Then no extra
+  // "Approve plan v<n>?" question is added; picking that option runs approve_plan. { qi, oi } or null
+  function planOptionOf(questions, v) {
+    if (!v) return null;
+    for (let i = 0; i < (questions || []).length; i++) {
+      const os = questions[i].options || [];
+      for (let k = 0; k < os.length; k++) { const m = /\bapprove\s+plan\s+v(\d+)\b/i.exec(os[k]); if (m && Number(m[1]) === Number(v)) return { qi: i, oi: k }; }
+    }
+    return null;
+  }
   // read only (card contract 7): closed, or in an archived list
   const readOnlyTask = (t, listArchived) => !!t && (CLOSED.includes(t.status) || !!listArchived);
   const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, CONTINUE_REF = /^[a-z0-9_-]{1,64}#[0-9]{1,7}$/;
@@ -3918,7 +3943,7 @@ dialog .dec .cbrow input{width:16px;min-height:16px;margin:0;accent-color:var(--
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, withApprovalLines, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, withApprovalLines, personWaits, planOptionOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
@@ -4876,7 +4901,7 @@ function cardHtml(t, q, g) {
   const lv = C.leaseView(t, Date.now());   // W4-3: the holder chip
   const ogc = g && g.depth ? C.originOf(t) : null;   // W4-5b: an agent-made child drawn under its parent carries its reason
   const badges = '<span class="tbs">' + linkBadges + (lv ? '<span class="tb lease' + (lv.stale ? ' stale' : '') + '" title="' + esc(lv.line) + '">' + esc(lv.chip) + '</span>' : '') + (ogc && ogc.reason ? '<span class="tb why" title="' + esc(ogc.line) + '">' + esc(ogc.reason) + '</span>' : '') + (lowConf(t) ? '<span class="tb ai" title="Added by an assistant with low confidence' + (t.aiConfidence !== null ? ' (' + t.aiConfidence.toFixed(2) + ')' : '') + '; check it">check</span>' : '') +
-    (C.awaitingCheck(t) ? '<span class="tb check">waits for your check</span>' : C.awaitingDeploy(t) ? '<span class="tb check">waits for its deploy</span>' : t.status !== 'open' && !C.CLOSED.includes(t.status) ? '<span class="tb">' + esc(t.status.replace('_', ' ')) + '</span>' : '') +
+    ((pw => pw === 'check' ? '<span class="tb check">waits for your check</span>' : pw === 'answer' ? '<span class="tb check">waits for your answer</span>' : '')(C.personWaits(t)) || (C.awaitingCheck(t) ? '' : C.awaitingDeploy(t) ? '<span class="tb check">waits for its deploy</span>' : t.status !== 'open' && !C.CLOSED.includes(t.status) ? '<span class="tb">' + esc(t.status.replace('_', ' ')) + '</span>' : '')) +
     (t.category !== 'task' && C.showSource(L, st.list !== 'all') ? '<span class="tb">' + esc(CATS[t.category] ? CATS[t.category].name : t.category) + '</span>' : '') + '</span>';
   const num = L.number ? '<button class="ref" data-copy="' + t.id + '" aria-label="Copy number ' + ref(t) + '">' + ref(t) + '</button>' : '<span></span>';
   const tagIds = cardTags(t);
@@ -5717,8 +5742,10 @@ function openTask(id, quad, opts) {
   // W4-2 (db/052): Approve plan for a household person who may edit the task, a fallback when no master runs (C.planReadyOf)
   const planV = t && !o.preview ? C.planReadyOf(t) : null;
   // wave 5 #14: on a card that asks questions the approval is a question of the Decision section (planQ below); this block only without one
-  const planQ = planV && editable && me && me.is_household && dqOn && !(dec ? dec.answer !== null : !!(ansOpen && ansOpen.text)) ? C.planQuestion(planV) : null;
-  const planHtml = planV && editable && me && me.is_household && !planQ ? '<section class="dec fdec" id="fpa" aria-labelledby="fpa-h"><div class="dec-h"><h3 id="fpa-h">Plan v' + planV + ' ready</h3><span class="dbadge wait">Waiting for approval</span></div>' +
+  // #26 follow-up: a card whose own option approves this plan version asks once; that option runs approve_plan (C.planOptionOf)
+  const planOpt = planV && dqOn && editable && me && me.is_household ? C.planOptionOf(dqCard.questions, planV) : null;
+  const planQ = planV && !planOpt && editable && me && me.is_household && dqOn && !(dec ? dec.answer !== null : !!(ansOpen && ansOpen.text)) ? C.planQuestion(planV) : null;
+  const planHtml = planV && editable && me && me.is_household && !planQ && !planOpt ? '<section class="dec fdec" id="fpa" aria-labelledby="fpa-h"><div class="dec-h"><h3 id="fpa-h">Plan v' + planV + ' ready</h3><span class="dbadge wait">Waiting for approval</span></div>' +
     '<div class="dec-b"><p class="help">' + esc(C.PLAN_APPROVE_HINT) + '</p><p class="help" id="fpa-s" role="status" hidden></p><div class="dec-actions"><span class="hint"></span><button type="button" class="dec-yes" id="fpa-go">Approve plan v' + planV + '</button></div></div></section>' : '';
   // the quadrant (2026-11-07, Anastasiia): four buttons under the title, the current one pressed. A pick is an unsaved change; Save
   // applies it as a drag does (C.quadPick: stored quadrant, pin; on top of the new quadrant), in the window's one write. A new task
@@ -6209,7 +6236,7 @@ function openTask(id, quad, opts) {
   const qs0 = dqOn ? dqCard.questions : [], qs = planQ ? qs0.concat([planQ]) : qs0;
   // the answers written under ## Your answer: the card's own questions; the plan question adds its line (or approves) instead
   const answerText = () => { const t0 = C.decisionAnswerText(qs0, qs0.map((x, i) => answerOf(i))), pa = planQ ? C.planAnswer(planQ, answerOf(qs.length - 1)) : null; return pa && pa.line ? (t0 ? t0 + '\n' : '') + pa.line : t0; };
-  const planApproves = () => !!planQ && !!(C.planAnswer(planQ, answerOf(qs.length - 1)) || {}).approve;
+  const planApproves = () => (!!planQ && !!(C.planAnswer(planQ, answerOf(qs.length - 1)) || {}).approve) || (!!planOpt && answerOf(planOpt.qi) === qs[planOpt.qi].options[planOpt.oi]);
   // a question with no options has only the text box, always open (2026-12-18, Maksym: Send answer stayed off on #213 and #215)
   const answerOf = i => DS.ownOpen[i] || !(qs[i].options || []).length ? String(DS.own[i] || '').trim() || C.bareAnswer(qs[i], dec) : DS.ans[i] || C.bareAnswer(qs[i], dec);
   const complete = () => qs.every((x, i) => !!answerOf(i));

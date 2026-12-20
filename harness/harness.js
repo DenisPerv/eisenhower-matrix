@@ -911,20 +911,22 @@ var WH='[withheld]';
 var MODEW={ai_brain:'AI Brain',guided:'Guided',manual:'Manual',mixed:'Mixed'};function modeWord(m){return m==null?null:MODEW[m]||m}
 function waitText(v){return v===WH?null:v}
 /* W4-8a: the one health sentence (HD.healthLine); a click on "needs you" opens Waiting for you */
-function syncHealth(){var p=$('health');if(!p)return;var f=TRX&&TRX.fresh?TRX.fresh():null,h=HD.healthLine({counts:D.counts,cards:WAIT.length,fresh:f,live:LIVE,hm:fm});p.textContent='';p.classList.toggle('bad',h.problems>0);p.classList.toggle('needs',h.needs>0);
+function syncHealth(){var p=$('health');if(!p)return;var f=TRX&&TRX.fresh?TRX.fresh():null,h=HD.healthLine({counts:D.counts,cards:waitN(),fresh:f,live:LIVE,hm:fm});p.textContent='';p.classList.toggle('bad',h.problems>0);p.classList.toggle('needs',h.needs>0);
   var i=h.text.indexOf(h.head);if(h.needs&&i===0){var m=h.head.match(/^(.*?)(\d+ needs? you)$/);if(m){if(m[1])p.appendChild(document.createTextNode(m[1]));var a=el('button','lk hneeds',m[2]);a.type='button';a.onclick=function(){opener=a;renderWaiting();var t=$('p-title');if(t)t.focus()};p.appendChild(a);p.appendChild(document.createTextNode(h.text.slice(h.head.length)));return}}p.textContent=h.text}
-function waitCount(){syncHealth();var n=$('n-wait'),b=$('nv-wait');if(!n)return;n.textContent=String(WAIT.length);b.classList.toggle('has',WAIT.length>0);b.setAttribute('aria-label','Waiting for you: '+WAIT.length+' open card'+(WAIT.length===1?'':'s'))}
+function justSent(id){var s=ANS[id];return !!(s&&s.sent&&s.sentAt&&Date.now()-s.sentAt<90000)}
+function waitN(){return WAIT.filter(function(c){return !justSent(c.id)}).length}
+function waitCount(){syncHealth();var n=$('n-wait'),b=$('nv-wait');if(!n)return;var k=waitN();n.textContent=String(k);b.classList.toggle('has',k>0);b.setAttribute('aria-label','Waiting for you: '+k+' open card'+(k===1?'':'s'))}
 /* #26 follow-up (Maksym, 2026-12-20): only the lists switched on in Configurations; the On boxes are read again on every refresh (TRX.listsOn) */
-function loadWaiting(){var done=function(b,on){BOARDC=b;var f=HD.waitingOn(HD.waitingCards(b,ESC),on&&on.on);WAIT=f.shown;WOFF=f.filtered?{n:f.hidden,label:on.label}:null;waitCount();if(state.view==='waiting'&&!ansBusy())renderWaiting(true)};
+function loadWaiting(){var done=function(b,on){BOARDC=b;var f=HD.waitingOn(HD.waitingCards(b,ESC,TRX&&TRX.waits?function(r){return justSent(r.id)||TRX.waits(r)}:null),on&&on.on);WAIT=f.shown;WOFF=f.filtered?{n:f.hidden,label:on.label}:null;waitCount();if(state.view==='waiting'&&!ansBusy())renderWaiting(true)};
   var lo=TRX&&TRX.listsOn?TRX.listsOn().catch(function(){return null}):Promise.resolve(null);
   if(TRX&&TRX.cards)Promise.all([TRX.cards().catch(function(e){return{loaded:false,rows:[],error:String(e&&e.message||e)}}),lo]).then(function(x){done(x[0],x[1])});else lo.then(function(on){done(null,on)})}
 function wField(dl,k,v,node){if(v==null&&!node)return;dl.appendChild(el('dt',null,k));var dd=el('dd');if(node)dd.appendChild(node);else if(v===WH){dd.className='wh';dd.textContent='withheld: it looked like a card or ID number'}else dd.textContent=v;dl.appendChild(dd)}
 function wLine(cls,lead,v){if(v==null)return null;var p=el('p',cls);if(lead)p.appendChild(el('b',null,lead+' '));if(v===WH){p.appendChild(el('span','wh','withheld: it looked like a card or ID number'))}else p.appendChild(document.createTextNode(v));return p}
-function renderWaiting(keep){var sc=keep&&$('waitbody')?$('waitbody').scrollTop:0;var n=WAIT.length;
+function renderWaiting(keep){var sc=keep&&$('waitbody')?$('waitbody').scrollTop:0;var n=waitN();
   panelHead('Waiting for you',n?n+' open card'+(n===1?'':'s')+'. '+(TRX&&TRX.answer?'Answer each here or on the board':'Answer each on the board')+'; the task goes on once your answer is read.':'');var b=panelBody();b.id='waitbody';
   if(WOFF&&WOFF.n){var wo=el('p','sub woff');wo.appendChild(document.createTextNode(WOFF.n+' more card'+(WOFF.n===1?' is':'s are')+' on lists switched off'+(WOFF.label?' on '+WOFF.label:'')+'. '));var cg=el('button','lk','Configurations');cg.type='button';cg.onclick=function(){var nb=document.querySelector('.nv[data-v=config]');if(nb)nb.click()};wo.appendChild(cg);b.appendChild(wo)}
   if(BOARDC&&BOARDC.loaded===false)b.appendChild(el('p','sub wnote','The board could not be read'+(BOARDC.error?' ('+BOARDC.error+')':'')+': these are the cards of this run only.'));
-  if(!n){b.appendChild(el('p','wempty','Nothing is waiting for you.'));b.appendChild(el('p','sub','A card shows here when an agent needs a decision, an access or a fact only you have.'));openPanel('waiting');return}
+  if(!n){b.appendChild(el('p','wempty','Nothing is waiting for you.'));if(WAIT.length)WAIT.forEach(function(c){var x=el('p','sub wans-done');x.appendChild(el('b',null,'#'+(c.gid||c.num||'')+' '));x.appendChild(document.createTextNode((c.title||'')+': sent.'));b.appendChild(x)});b.appendChild(el('p','sub','A card shows here when an agent needs a decision, an access or a fact only you have.'));openPanel('waiting');return}
   WAIT.forEach(function(c,i){var a=el('article','wcard');a.id='wc'+i;
     var ref=(c.list_name||nice(c.list))+' #'+c.num;var h=el('h3');h.appendChild(el('span','wref',c.gid?'#'+c.gid:ref));if(c.title)h.appendChild(document.createTextNode(' '+(waitText(c.title)||'')));a.appendChild(h);
     var cn=wLine('wcan','Cannot:',c.cannot);if(cn)a.appendChild(cn);
@@ -962,7 +964,7 @@ function drawAns(box,c,row,m,focus){var st=ANS[c.id]||(ANS[c.id]={a:[],free:'',d
   var redraw=function(f){drawAns(box,c,row,m,f)};
   var send=function(value){if(st.sending)return;st.sending=true;st.msg={ok:true,t:'Sending\u2026'};redraw();
     var inp=ansInput(st);if(value!=null)inp.value=value;
-    TRX.answer(row,inp).then(function(r){st.sending=false;st.msg={ok:!!r.ok,t:r.text};if(r.ok)st.sent=true;if(r.ok||r.meanwhile){st.a=[];st.free='';st.decl=false;st.reason='';loadWaiting()}redraw()},function(e){st.sending=false;st.msg={ok:false,t:'Not sent: '+String(e&&e.message||e)+'. Your answer is kept.'};redraw()})};
+    TRX.answer(row,inp).then(function(r){st.sending=false;st.msg={ok:!!r.ok,t:r.text};if(r.ok){st.sent=true;st.sentAt=Date.now()}if(r.ok||r.meanwhile){st.a=[];st.free='';st.decl=false;st.reason='';loadWaiting()}redraw()},function(e){st.sending=false;st.msg={ok:false,t:'Not sent: '+String(e&&e.message||e)+'. Your answer is kept.'};redraw()})};
   if(!st.decl){m.questions.forEach(function(q,i){var fs=el('fieldset','wqf'+(q.plan?' wqf-plan':''));var lg=el('legend',null,(m.own>1&&!q.plan?(i+1)+'. ':'')+q.q);fs.appendChild(lg);(q.more||[]).forEach(function(x){fs.appendChild(el('p','sub',x))});
     var a=st.a[i]||(st.a[i]={pick:null,own:''}),nm=uid+'-q'+i;
     var own=function(){var t=el('input','wown-t');t.type='text';t.maxLength=500;t.autocomplete='off';t.placeholder='Write your answer';t.value=a.own||'';t.id=nm+'-own';t.setAttribute('aria-label','Own answer to: '+q.q);t.oninput=function(){a.own=t.value;sync()};t.onkeydown=function(e){if(e.key==='Enter')e.preventDefault()};return t};

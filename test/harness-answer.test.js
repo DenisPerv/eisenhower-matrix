@@ -84,6 +84,18 @@ test('check card (waits for your check): Accept writes only the answer, Needs ch
   assert.equal(R.answerPlan(chk, { value: 0 }, C, HOUSE, NOW).error, undefined, 'Needs changes without text is allowed, as on the board');
 });
 
+test('#9613: a card whose own option approves plan v<n> asks once; that option runs approve_plan', () => {
+  const Qa = ['**1. May the harness build plan v2?**', 'A) Go on with plan v2: press Approve plan v2 on this card', 'B) Do not build it'];
+  const r = row({ body_md: card(Qa) });
+  const m = R.answerModel(r, C, HOUSE);
+  assert.equal(m.questions.length, 1, 'no second "Approve plan v2?" question');
+  assert.deepEqual(m.planOpt, { qi: 0, oi: 0 });
+  assert.equal(R.answerPlan(r, { answers: [{ pick: 0 }] }, C, HOUSE, NOW).approve, 2);
+  const b = R.answerPlan(r, { answers: [{ pick: 1 }] }, C, HOUSE, NOW);
+  assert.equal(b.approve, null);
+  assert.equal(b.body, C.setAnswer(r.body_md, 'B) Do not build it'));
+});
+
 test('answerPlan: Decline writes the board decline text; a two-answer card gets answerDecision (status done, who, when)', () => {
   const dec = { decision: { kind: 'delegate', label_1: 'Send answer', label_0: 'Decline', answer: null } };
   const p = R.answerPlan(row({ details: dec }), { decline: { reason: 'not now' } }, C, HOUSE, NOW);

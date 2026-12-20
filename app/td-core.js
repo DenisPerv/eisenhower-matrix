@@ -655,6 +655,31 @@
   }
   // the original task while it waits for its check (card contract 2): the data decides, not the tag
   const awaitingCheck = t => !!t && t.status === 'waiting' && isPlain(t.ai) && isPlain(t.ai.check) && t.ai.check.settled_n !== t.ai.check.n;
+  // HomeOS #26 follow-up (Maksym, 2026-12-20): the label "waits for your check" / "waits for your answer" shows only while the person still
+  // owes the newest answer. 'check': a check round not settled and not answered (details.decision.answer null); 'answer': an open Delegate
+  // card whose newest block has no answer (no button answer, nothing under the last ## Your answer - an Approved line counts); else null.
+  // An older round never counts: its answer sits in an "## Answer (read …)" block and a new card opens a new, empty ## Your answer.
+  function personWaits(t) {
+    if (!t || CLOSED.includes(t.status)) return null;
+    const d = isPlain(t.details) && isPlain(t.details.decision) ? t.details.decision : null;
+    const btn = !!d && (d.answer === 0 || d.answer === 1);
+    if (awaitingCheck(t)) return d && d.kind === 'check' && btn ? null : 'check';
+    const dl = isPlain(t.ai) && isPlain(t.ai.delegate) ? t.ai.delegate : null;
+    if (!dl || dl.card !== true || dl.returned_at) return null;
+    if (btn && !d.applied_at) return null;
+    const a = answerSection(t.notes);
+    return a && a.text ? null : 'answer';
+  }
+  // HomeOS #26 follow-up: a card option that is itself the approval of plan v<n> ("Go on with plan v3: press Approve plan v3"). Then no extra
+  // "Approve plan v<n>?" question is added; picking that option runs approve_plan. { qi, oi } or null
+  function planOptionOf(questions, v) {
+    if (!v) return null;
+    for (let i = 0; i < (questions || []).length; i++) {
+      const os = questions[i].options || [];
+      for (let k = 0; k < os.length; k++) { const m = /\bapprove\s+plan\s+v(\d+)\b/i.exec(os[k]); if (m && Number(m[1]) === Number(v)) return { qi: i, oi: k }; }
+    }
+    return null;
+  }
   // read only (card contract 7): closed, or in an archived list
   const readOnlyTask = (t, listArchived) => !!t && (CLOSED.includes(t.status) || !!listArchived);
   const SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/, CONTINUE_REF = /^[a-z0-9_-]{1,64}#[0-9]{1,7}$/;
@@ -2243,7 +2268,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, withApprovalLines, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, withApprovalLines, personWaits, planOptionOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,

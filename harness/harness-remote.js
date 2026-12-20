@@ -240,7 +240,7 @@
   function cardTask(r) {
     r = r || {};
     return { id: r.id, status: r.status || 'open', notes: String(r.body_md || ''), version: r.version, details: r.details && typeof r.details === 'object' ? r.details : (r.decision ? { decision: r.decision } : {}),
-      ai: { delegate: r.delegate || null, approval: r.approval || null } };
+      ai: { delegate: r.delegate || null, approval: r.approval || null, check: r.check || null } };
   }
   // what this page may offer for one card. C: TDCore; who: { handle, is_household }. -> { mode, ... }
   //   mode 'board'    : answer on the board only (why: a part is withheld, no answer place, closed, or TDCore missing)
@@ -257,9 +257,10 @@
     if (!dec && ans && ans.text) return { mode: 'answered', text: ans.text };
     if (dec && dec.applied_at) return { mode: 'answered', text: 'Answered and applied.' };
     var qs0 = card ? card.questions : [], isCheck = C.decisionKind ? C.decisionKind(t) === 'check' : false;
-    var planV = C.planReadyOf(t), planQ = planV && who && who.is_household && card ? C.planQuestion(planV) : null;
+    var planV = C.planReadyOf(t), planOpt = planV && who && who.is_household && card && C.planOptionOf ? C.planOptionOf(qs0, planV) : null;   // #26 follow-up: one approval question
+    var planQ = planV && !planOpt && who && who.is_household && card ? C.planQuestion(planV) : null;
     if (!qs0.length && !dec && !ans) return { mode: 'board', why: 'this card has no answer place: open it on the board' };
-    return { mode: 'form', questions: qs0.concat(planQ ? [planQ] : []), own: qs0.length, plan: planV || null, planQ: !!planQ, dec: dec ? { label_1: dec.label_1, label_0: dec.label_0 } : null, free: !qs0.length && !!ans && (!dec || isCheck), check: isCheck, cls: card && card.cls ? card.cls : '' };
+    return { mode: 'form', questions: qs0.concat(planQ ? [planQ] : []), own: qs0.length, plan: planV || null, planQ: !!planQ, planOpt: planOpt, dec: dec ? { label_1: dec.label_1, label_0: dec.label_0 } : null, free: !qs0.length && !!ans && (!dec || isCheck), check: isCheck, cls: card && card.cls ? card.cls : '' };
   }
   // the answer of a question: an option's text, or the own answer (always for a question without options); '' = not answered.
   // a: { pick: index | 'own', own: text }. A bare yes/no card's question is answered by its first button (C.bareAnswer)
@@ -278,6 +279,7 @@
     var value = !m.dec ? null : decl || inp.value === 0 ? 0 : 1;
     var got = qs.map(function (q, i) { return answerOfQ(C, q, (inp.answers || [])[i], m.dec); });
     var pa = m.planQ ? C.planAnswer(qs[qs.length - 1], got[qs.length - 1]) : null, text = '';
+    var optApprove = !!m.planOpt && got[m.planOpt.qi] === qs[m.planOpt.qi].options[m.planOpt.oi];   // the card's own option approves the plan
     if (decl) text = own.length || m.free ? C.decisionAnswerText(own, [], { reason: decl.reason }) : '';
     else if (m.free) text = m.check && value === 1 ? '' : String(inp.free || '').trim();   // a check: text with no button counts as Needs changes, so Accept writes none
     else {
@@ -289,7 +291,7 @@
     var body = text ? C.setAnswer(t.notes, text) : null;
     var fields = value !== null ? C.answerDecision(t, value, who && who.handle, nowIso) : null;
     if (value !== null && !fields) return { error: 'This card cannot take an answer any more: open it on the board.' };
-    return { approve: !decl && pa && pa.approve ? m.plan : null, body: body !== null && body !== t.notes ? body : null, fields: fields, value: value, text: text };
+    return { approve: !decl && ((pa && pa.approve) || optApprove) ? m.plan : null, body: body !== null && body !== t.notes ? body : null, fields: fields, value: value, text: text };
   }
   // after approve_plan (db/052): it appends "Approved by <name> · plan v<n> · <time>" to the end of the body, which is inside ## Your answer.
   // The answers go there on the row approve_plan wrote, with that line kept after them (a re-read would see the section filled and drop
@@ -637,7 +639,7 @@
   // so a card raised on a PC that is silent now still shows. { loaded, rows: [{ id, gid, num, title, list_id, list_slug, list_name, status,
   // delegate: ai->delegate, decision: details->decision, body_md }], error }. A database before db/046 has no gid: read again without it.
   // #26: version, details and ai->approval too, so the card can be answered here with the board's rules (answerModel)
-  var CARD_COLS = 'id,gid,num,title,list_id,status,quadrant,version,body_md,details,delegate:ai->delegate,approval:ai->approval,decision:details->decision,check_body:ai->check->>card_body';
+  var CARD_COLS = 'id,gid,num,title,list_id,status,quadrant,version,body_md,details,delegate:ai->delegate,approval:ai->approval,check:ai->check,decision:details->decision,check_body:ai->check->>card_body';
   // #26 follow-up (Maksym 2026-12-20, "the numbers do not match"): the same set as the board's Delegate quadrant: open Delegate cards, open
   // check cards (details.decision kind check, not answered: "waits for your check") and any other open task stored in quadrant C
   var OPEN = '&deleted_at=is.null&status=not.in.(done,cancelled)&order=updated_at.desc';
@@ -712,6 +714,8 @@
       return { on: v.rows.filter(function (r) { return r.enabled; }).map(function (r) { return r.slug; }), off: v.rows.filter(function (r) { return !r.enabled; }).map(function (r) { return r.slug; }), label: (devices[d] || {}).label || d || null };
     });
   }
+  // #26 follow-up: whether the person still owes this card's newest answer (core personWaits, the board's label rule); true without TDCore
+  function waits(row) { var C = W.TDCore; return !C || !C.personWaits ? true : !!C.personWaits(cardTask(row)); }
   function answerView(row) { return ready.then(whoAmI).then(function () { return answerModel(row, W.TDCore, who); }); }
 
   // rpc and ready: the Configurations page (config.js) writes Autonomy, intake and budgets with this origin's sign-in through them
@@ -741,5 +745,5 @@
     return { at: isNaN(at) ? null : at, fail: d.last_push_error || null, fail_at: m ? Date.parse(m[1]) : null, silent: !d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running' };
   }
   function opened() { return device ? { device: device, label: (devices[device] || {}).label || device } : null; }
-  W.HarnessTransport = { devicesView: devicesView, cards: cards, answer: answer, answerView: answerView, answerCheck: answerCheck, listsOn: listsOn, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
+  W.HarnessTransport = { devicesView: devicesView, cards: cards, answer: answer, answerView: answerView, answerCheck: answerCheck, listsOn: listsOn, waits: waits, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();
