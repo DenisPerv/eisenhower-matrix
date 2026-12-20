@@ -56,7 +56,7 @@ var MDEC={},MAST=[];function loadDecisions(){MDEC={};Object.keys(D.mother_decisi
 /* escalations: pair escalate-<list>-<n> with decision-<list>-<n>; a decision follows its escalation */
 var ESC=D.escalations;
 /* W4-6: Waiting for you, the open Delegate cards (HD.waitingCards): from the board through the reader's own sign-in, enriched from the run */
-var BOARDC=null,WAIT=[];
+var BOARDC=null,WAIT=[],WOFF=null;/* #26 follow-up: cards hidden because their list is switched off in Configurations */
 /* tasks: what the scans saw, plus tasks that sessions worked but no scan showed */
 var TK={},TASKS=[];
 function loadTasks(){D.tasks.forEach(function(i){var k=TK[i.ref]||(TK[i.ref]={});Object.assign(k,{ref:i.ref,list:i.list,title:i.title,pickable:i.pickable,why:i.why_not||[],num:i.num,quadrant:i.quadrant,state:i.state,hist:i.hist||[],is_check:i.is_check,check:i.check})});
@@ -914,12 +914,15 @@ function waitText(v){return v===WH?null:v}
 function syncHealth(){var p=$('health');if(!p)return;var f=TRX&&TRX.fresh?TRX.fresh():null,h=HD.healthLine({counts:D.counts,cards:WAIT.length,fresh:f,live:LIVE,hm:fm});p.textContent='';p.classList.toggle('bad',h.problems>0);p.classList.toggle('needs',h.needs>0);
   var i=h.text.indexOf(h.head);if(h.needs&&i===0){var m=h.head.match(/^(.*?)(\d+ needs? you)$/);if(m){if(m[1])p.appendChild(document.createTextNode(m[1]));var a=el('button','lk hneeds',m[2]);a.type='button';a.onclick=function(){opener=a;renderWaiting();var t=$('p-title');if(t)t.focus()};p.appendChild(a);p.appendChild(document.createTextNode(h.text.slice(h.head.length)));return}}p.textContent=h.text}
 function waitCount(){syncHealth();var n=$('n-wait'),b=$('nv-wait');if(!n)return;n.textContent=String(WAIT.length);b.classList.toggle('has',WAIT.length>0);b.setAttribute('aria-label','Waiting for you: '+WAIT.length+' open card'+(WAIT.length===1?'':'s'))}
-function loadWaiting(){var done=function(b){BOARDC=b;WAIT=HD.waitingCards(b,ESC);waitCount();if(state.view==='waiting'&&!ansBusy())renderWaiting(true)};
-  if(TRX&&TRX.cards)TRX.cards().then(done,function(e){done({loaded:false,rows:[],error:String(e&&e.message||e)})});else done(null)}
+/* #26 follow-up (Maksym, 2026-12-20): only the lists switched on in Configurations; the On boxes are read again on every refresh (TRX.listsOn) */
+function loadWaiting(){var done=function(b,on){BOARDC=b;var f=HD.waitingOn(HD.waitingCards(b,ESC),on&&on.on);WAIT=f.shown;WOFF=f.filtered?{n:f.hidden,label:on.label}:null;waitCount();if(state.view==='waiting'&&!ansBusy())renderWaiting(true)};
+  var lo=TRX&&TRX.listsOn?TRX.listsOn().catch(function(){return null}):Promise.resolve(null);
+  if(TRX&&TRX.cards)Promise.all([TRX.cards().catch(function(e){return{loaded:false,rows:[],error:String(e&&e.message||e)}}),lo]).then(function(x){done(x[0],x[1])});else lo.then(function(on){done(null,on)})}
 function wField(dl,k,v,node){if(v==null&&!node)return;dl.appendChild(el('dt',null,k));var dd=el('dd');if(node)dd.appendChild(node);else if(v===WH){dd.className='wh';dd.textContent='withheld: it looked like a card or ID number'}else dd.textContent=v;dl.appendChild(dd)}
 function wLine(cls,lead,v){if(v==null)return null;var p=el('p',cls);if(lead)p.appendChild(el('b',null,lead+' '));if(v===WH){p.appendChild(el('span','wh','withheld: it looked like a card or ID number'))}else p.appendChild(document.createTextNode(v));return p}
 function renderWaiting(keep){var sc=keep&&$('waitbody')?$('waitbody').scrollTop:0;var n=WAIT.length;
   panelHead('Waiting for you',n?n+' open card'+(n===1?'':'s')+'. '+(TRX&&TRX.answer?'Answer each here or on the board':'Answer each on the board')+'; the task goes on once your answer is read.':'');var b=panelBody();b.id='waitbody';
+  if(WOFF&&WOFF.n){var wo=el('p','sub woff');wo.appendChild(document.createTextNode(WOFF.n+' more card'+(WOFF.n===1?' is':'s are')+' on lists switched off'+(WOFF.label?' on '+WOFF.label:'')+'. '));var cg=el('button','lk','Configurations');cg.type='button';cg.onclick=function(){var nb=document.querySelector('.nv[data-v=config]');if(nb)nb.click()};wo.appendChild(cg);b.appendChild(wo)}
   if(BOARDC&&BOARDC.loaded===false)b.appendChild(el('p','sub wnote','The board could not be read'+(BOARDC.error?' ('+BOARDC.error+')':'')+': these are the cards of this run only.'));
   if(!n){b.appendChild(el('p','wempty','Nothing is waiting for you.'));b.appendChild(el('p','sub','A card shows here when an agent needs a decision, an access or a fact only you have.'));openPanel('waiting');return}
   WAIT.forEach(function(c,i){var a=el('article','wcard');a.id='wc'+i;

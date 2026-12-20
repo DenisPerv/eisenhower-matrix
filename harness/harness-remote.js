@@ -697,6 +697,14 @@
   }
   // whether Send answer is on: '' when the answer is complete, else the hint (sync: answerView has read who first)
   function answerCheck(row, input) { var p = answerPlan(row, input, W.TDCore, who, new Date(dbNow()).toISOString()); return p.error || ''; }
+  // HomeOS #26 follow-up (Maksym, 2026-12-20): "Waiting for you" shows only cards of the lists switched on in Configurations (Per list,
+  // On). Read fresh on every call, never cached: lists and their On box change. -> { on: [slug], off: [slug], label } (limitsFromRow)
+  function listsOn() {
+    return ready.then(function () { return Promise.all([readRow(), rest('lists?select=id,slug,name&archived_at=is.null')]); }).then(function (x) {
+      var v = limitsFromRow(x[0], x[1] || [], null), d = myDevice();
+      return { on: v.rows.filter(function (r) { return r.enabled; }).map(function (r) { return r.slug; }), off: v.rows.filter(function (r) { return !r.enabled; }).map(function (r) { return r.slug; }), label: (devices[d] || {}).label || d || null };
+    });
+  }
   function answerView(row) { return ready.then(whoAmI).then(function () { return answerModel(row, W.TDCore, who); }); }
 
   // rpc and ready: the Configurations page (config.js) writes Autonomy, intake and budgets with this origin's sign-in through them
@@ -726,5 +734,5 @@
     return { at: isNaN(at) ? null : at, fail: d.last_push_error || null, fail_at: m ? Date.parse(m[1]) : null, silent: !d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running' };
   }
   function opened() { return device ? { device: device, label: (devices[device] || {}).label || device } : null; }
-  W.HarnessTransport = { devicesView: devicesView, cards: cards, answer: answer, answerView: answerView, answerCheck: answerCheck, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
+  W.HarnessTransport = { devicesView: devicesView, cards: cards, answer: answer, answerView: answerView, answerCheck: answerCheck, listsOn: listsOn, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();
