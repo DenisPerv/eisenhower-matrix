@@ -22,7 +22,7 @@ import { readEnv, missingEnv, connect, loadCore, APP_HTML, e2eArgs, hostedOrigin
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const args = e2eArgs(process.argv.slice(2));
 let ORIGIN = null, PAGE_PATH = '/', ACCESS = null; // --url (origin, page path) and --access-env, set in main
-const GROUPS = ['auth', 'data', 'sync', 'archive', 'errors', 'ui', 'filters', 'lists', 'searchrow', 'appfilters', 'links', 'card', 'harness', 'guests', 'request'];
+const GROUPS = ['auth', 'data', 'sync', 'archive', 'errors', 'ui', 'filters', 'lists', 'searchrow', 'appfilters', 'links', 'card', 'harness', 'answers', 'guests', 'request'];
 const want = args.smoke ? ['smoke'] : args.group ? String(args.group).split(',') : GROUPS;
 // the request group alone needs no login and no live database: every auth and RPC call is answered in the browser
 const OFFLINE = want.every(g => g === 'request');
@@ -405,7 +405,8 @@ const pick = async (T, listId) => { if (!(await T.has(`.lists [data-list="${list
 const undo = T => T.click('.toast button');
 // 2026-11-14: a save no longer closes the task window (it stays on the task, or moves on to the next one),
 // so a test that goes on with the board behind closes the window itself
-const afterSave = async T => { await sleep(300); await closeDialogs(T); };
+// Save fills the window again in place: closed while that runs, the next click on the card did not open it (the card group stopped, 2026-12-21)
+const afterSave = async T => { await sleep(1000); await closeDialogs(T); await sleep(400); };
 const toastText = T => T.text('.toast span');
 // keep: the check that follows needs the window the page shows next (a refused save or a clash reopens it with the text),
 // so nothing is closed here; without it a fast answer was closed by afterSave before the check looked
@@ -1460,7 +1461,7 @@ async function gCard() {
   await T.wait('!!document.querySelector(\'[data-card="' + rich.id + '"]\')', 15000);
   // read mode
   await T.click('[data-card="' + rich.id + '"]'); await T.wait('!!document.querySelector("' + W + ' #fread")', 8000); await sleep(900);
-  const read = await T.ev('(()=>{const d=document.querySelector("' + W + '"),m=d.querySelector(".fmd"),a=[...m.querySelectorAll("a")],txt=m.textContent;return {h:!!m.querySelector("h4")&&!!m.querySelector("h5"),table:!!m.querySelector(".md-tbl table"),rule:!!m.querySelector("hr:not(.md-blockrule)"),link:a.length===1&&a[0].href.startsWith("https://example.com/")&&a[0].rel==="noopener"&&a[0].target==="_blank",code:!!m.querySelector("code"),img:!!m.querySelector("img"),bad:txt.includes("[bad](javascript:"),xss:window.__xss===1,newest:txt.indexOf("the newest block")<txt.indexOf("Steps"),blockrule:m.querySelectorAll("hr.md-blockrule").length,raw:d.querySelector("#fn").hidden}})()');
+  const read = await T.ev('(()=>{const d=document.querySelector("' + W + '"),m=d.querySelector(".fmd"),a=[...m.querySelectorAll("a")],txt=m.textContent;return {h:!!m.querySelector("h4")&&!!m.querySelector("h5"),table:!!m.querySelector(".md-tbl table"),rule:!!m.querySelector("hr:not(.md-blockrule)"),link:a.length===1&&a[0].href.startsWith("https://example.com/")&&a[0].rel==="noopener noreferrer"&&a[0].target==="_blank",code:!!m.querySelector("code"),img:!!m.querySelector("img"),bad:txt.includes("[bad](javascript:"),xss:window.__xss===1,newest:txt.indexOf("the newest block")<txt.indexOf("Steps"),blockrule:m.querySelectorAll("hr.md-blockrule").length,raw:d.querySelector("#fn").hidden}})()');
   check(G, 'read mode: table, heading, link and rule render; a javascript: link is plain text; no HTML from the data', read.h && read.table && read.rule && read.link && read.code && !read.img && read.bad && !read.xss && read.raw, JSON.stringify(read));
   check(G, 'read mode: blocks newest first with a rule between them; the text before the first heading stays last', read.newest && read.blockrule === 2, JSON.stringify(read));
   await T.shot('card-read-1280x800');
@@ -1832,12 +1833,12 @@ async function gHarness() {
       // db/034: the Project folder field in Intake defaults (household), saved through set_project_dir, cleared again
       const pdf = await T.ev(`(()=>{const d=document.querySelector('dialog.lsd'),i=d.querySelector('#ls-intake #ls-dir'),h=d.querySelector('#ls-dir-h');return {there:!!i,on:!!i&&!i.disabled,hint:h?h.textContent:''}})()`);
       check(G, 'Project folder (db/034): a field in Intake defaults, on for the household, with the hint "Empty = HomeOS…"',
-        pdf.there && pdf.on && pdf.hint === 'Empty = HomeOS. Without CLAUDE.md, rules or hooks there, Project rules acts as Mixed.', JSON.stringify(pdf));
+        pdf.there && pdf.on && pdf.hint === core.PROJECT_DIR_HINT, JSON.stringify(pdf));
       if (pdf.there) {
         const setDir = v => T.ev(`(()=>{const d=document.querySelector('dialog.lsd'),i=d.querySelector('#ls-dir');d.querySelector('#ls-intake').scrollIntoView();i.value=${JSON.stringify(v)};i.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
-        await setDir('relative\\folder'); await T.click('dialog.lsd #ls-save'); await sleep(300);
+        await setDir('references/../../folder'); await T.click('dialog.lsd #ls-save'); await sleep(300);
         const bad = await T.ev(`document.querySelector('dialog.lsd #ls-dir-e').textContent`);
-        check(G, 'Project folder: a relative path is refused in the window before any call', /absolute path/.test(bad), bad);
+        check(G, 'Project folder: a path that leaves HomeOS is refused in the window before any call (db/056)', /^No \.\. in the path\.$/.test(bad), bad);
         const dir = 'D:/e2e/' + RUN;
         await setDir(dir); await sleep(300);
         await T.shot('list-settings-project-folder-1440x900');
@@ -2105,6 +2106,53 @@ async function gHarness() {
     if (cur && cur.autonomy !== list0.autonomy) await MK.rest('POST', 'rpc/set_autonomy', { p_kind: 'list', p_id: ST.id, p_mode: list0.autonomy, p_expected: cur.autonomy });
     await T.size(1440, 900).catch(() => {});
   }
+}
+// harness report 2026-12-21, errors 2 and 11: a card whose two buttons are its two options. The option picked is what is stored and what the
+// button names, on the board and on the phone; an own answer or a decline is text alone; a long reason is stored whole
+async function gAnswers() {
+  const G = 'answers', T = await maksymPage(), WHY = 'the reason goes on '.repeat(60).trim();
+  const A = 'A) Open no ports: link each satellite once', Bo = 'B) Open port 1900 for the home network only';
+  const body = ['Original task text', '', '---', '', '## Delegate · 2026-12-21 10:00', '', '### Questions', '**Which way?**', A, Bo, 'Recommended: A)', '', '---', '', '## Your answer', core.ANSWER_PROMPT].join('\n');
+  const mk = (n, k) => mkItem('two-way ' + n, { body_md: body, quadrant: 'C', sort_key: 9200000 + k, details: { decision: { v: 1, kind: 'delegate', label_1: A.slice(3), label_0: Bo.slice(3), answer: null }, e2e: RUN } });
+  // act: what to do in the form; want: [stored button value, text under ## Your answer, the button's words]
+  const cases = [['picks A', 0, [1, A, 'Send answer A']], ['picks B', 1, [0, Bo, 'Send answer B']], ['own answer', 'own', [null, 'use a VPN', 'Send own answer']], ['declines', null, [null, 'Declined: ' + WHY, 'Decline']]];
+  const run = async (P, where, k, x) => {
+    const q = where === 'board' ? { root: 'dialog[open] #fdx', r: 'dq-0', own: '#dqo-0', send: '[data-dec="1"]', dec: '#dq-decline', why: '#dq-why', go: '#dq-go' }
+      : { root: '#t-dq', r: 't-dq-0', own: '#t-dqo-0', send: '[data-act="t-dq-send"]', dec: '[data-act="t-dq-decline"]', why: '#t-dq-why', go: '[data-act="t-dq-go"]' };
+    const [name, pickOf, want] = x, it = P.cards[k], at = q.root + ' ';
+    const type = (sel, v) => P.t.ev(`(()=>{const e=document.querySelector(${JSON.stringify(at + sel)});e.focus();e.value=${JSON.stringify(v)};e.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+    if (!(await P.open(it.id))) { check(G, `${where}: ${name}: the card opens`, false, P.t.errors.slice(-2).join(' / ')); return; }
+    let label;
+    if (pickOf === null) {
+      label = await P.t.ev(`document.querySelector(${JSON.stringify(at + q.dec)}).textContent.trim()`);
+      await P.t.click(at + q.dec); await type(q.why, WHY);
+      check(G, `${where}: a reason of ${WHY.length} characters is not cut and its length shows`, await P.t.ev(`document.querySelector(${JSON.stringify(at + q.why)}).value.length===${WHY.length}&&document.querySelector(${JSON.stringify(q.root)}).textContent.includes('${WHY.length} of ')`));
+      await P.t.shot('answers-decline-' + where); await P.t.click(at + q.go);
+    } else {
+      await P.t.ev(`(document.querySelector(${JSON.stringify(at + 'input[name="' + q.r + '"][value="' + pickOf + '"]')}).click(),true)`);
+      if (pickOf === 'own') await type(q.own, 'use a VPN');
+      label = await P.t.ev(`document.querySelector(${JSON.stringify(at + q.send)}).textContent.trim()`);
+      if (pickOf === 1) await P.t.shot('answers-pick-b-' + where);
+      await P.t.click(at + q.send);
+    }
+    const got = await until(async () => { const r = await item(it.id), s = r && core.answerSection(r.body_md); return s && s.text ? [r.details.decision.answer, s.text] : null; });
+    check(G, `${where}: ${name}: stored as picked, and the button says so`, !!got && got[0] === want[0] && got[1] === want[1] && label === want[2], JSON.stringify({ got: got && [got[0], got[1].slice(0, 60)], label }));
+    await sleep(1200); await closeDialogs(P.t); await sleep(400);   // the window moves on to the next card by itself: let it settle first
+  };
+  const web = [], phone = [];
+  for (let k = 0; k < cases.length; k++) { web.push(await mk('board ' + k, k)); phone.push(await mk('phone ' + k, k + 10)); }
+  await closeDialogs(T); await T.size(1440, 900); await T.reload(); await T.ready(); await pick(T, ST.id);
+  await T.wait('!!document.querySelector(\'[data-card="' + web[0].id + '"]\')', 15000);
+  for (let k = 0; k < cases.length; k++) await run({ t: T, cards: web, open: id => openCard(T, id, 'dialog[open] #fdx .dq') }, 'board', k, cases[k]);
+  const P2 = await tab(B, await ctx(B), { width: 390, height: 844 });
+  try {
+    await seed(P2, await grantFor('maksym'));
+    await P2.ev(`localStorage.setItem('td.app.list',${JSON.stringify(ST.id)}),true`);
+    await P2.go(ORIGIN ? ORIGIN + '/app/' : pathToFileURL(path.join(path.dirname(PAGE), 'app', 'index.html')).href);
+    await P2.wait(`!!document.querySelector('.card[data-tid="${phone[0].id}"]')`, 20000);
+    const open = async id => { await P2.ev(`(document.querySelectorAll("dialog[open]").forEach(d=>d.close()),openTask(${JSON.stringify(id)}),true)`); return P2.wait('!!document.querySelector("#dlg-task[open] #t-dq fieldset.dq")', 8000); };
+    for (let k = 0; k < cases.length; k++) await run({ t: P2, cards: phone, open }, 'phone', k, cases[k]);
+  } finally { await P2.close().catch(() => {}); }
 }
 async function gFilters() {
   const G = 'filters';
@@ -3367,9 +3415,9 @@ const t0 = Date.now();
 try {
   await setup();
   B = await launch();
-  const run = { auth: gAuth, data: gData, sync: gSync, archive: gArchive, errors: gErrors, ui: gUi, filters: gFilters, lists: gLists, searchrow: gSearchRow, appfilters: gAppFilters, links: gLinks, card: gCard, harness: gHarness, guests: gGuests, request: gRequest, smoke: gSmoke };
+  const run = { auth: gAuth, data: gData, sync: gSync, archive: gArchive, errors: gErrors, ui: gUi, filters: gFilters, lists: gLists, searchrow: gSearchRow, appfilters: gAppFilters, links: gLinks, card: gCard, harness: gHarness, answers: gAnswers, guests: gGuests, request: gRequest, smoke: gSmoke };
   // errors creates the Cyrillic list that data moves an item into, so errors runs before data when both are asked for
-  const order = ['smoke', 'auth', 'errors', 'data', 'sync', 'archive', 'ui', 'filters', 'lists', 'searchrow', 'appfilters', 'links', 'card', 'harness', 'guests', 'request'].filter(g => want.includes(g));
+  const order = ['smoke', 'auth', 'errors', 'data', 'sync', 'archive', 'ui', 'filters', 'lists', 'searchrow', 'appfilters', 'links', 'card', 'harness', 'answers', 'guests', 'request'].filter(g => want.includes(g));
   for (const g of order) {
     try { await run[g](); } catch (e) { check(g, 'group ran to the end', false, e.message); }
   }

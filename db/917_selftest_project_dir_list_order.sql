@@ -70,8 +70,8 @@ begin
     public._pd(format('select public.set_project_dir(%L, %L, null)', l1, 'D:\Claude\Personal\EventBoard')), 'D:_Claude_Personal_EventBoard');
   perform public._pd_chk('P2 a stale expected value is refused',
     public._pd(format('select public.set_project_dir(%L, %L, null)', l1, 'D:/Other')), 'ERR PT409%');
-  perform public._pd_chk('P3 a relative path is refused',
-    public._pd(format('select public.set_project_dir(%L, %L, %L)', l1, 'Claude\x', 'D:\Claude\Personal\EventBoard')), 'ERR 22023%');
+  perform public._pd_chk('P3 a path from HomeOS with a drive in it is refused (db/056)',
+    public._pd(format('select public.set_project_dir(%L, %L, %L)', l1, 'D:Claude\x', 'D:\Claude\Personal\EventBoard')), 'ERR 22023%');
   perform public._pd_chk('P4 a path with .. is refused',
     public._pd(format('select public.set_project_dir(%L, %L, %L)', l1, 'D:\Claude\..\Windows', 'D:\Claude\Personal\EventBoard')), 'ERR 22023%');
   perform public._pd_chk('P5 a path over 260 characters is refused',
@@ -96,10 +96,20 @@ begin
   perform public._pd_chk('P15 a household person who is no member of L2 cannot set it',
     public._pd(format('select public.set_project_dir(%L, %L, null)', l2, 'D:/x')), 'ERR 42501%');
   reset role; perform set_config('request.jwt.claims', '', true);
-  perform public._pd_chk('P16 the table check refuses a relative path even for admin SQL',
-    public._pd(format('update public.lists set project_dir = %L where id = %L', 'relative', l2)), 'ERR 23514%');
+  perform public._pd_chk('P16 the table check refuses a path that leaves HomeOS even for admin SQL',
+    public._pd(format('update public.lists set project_dir = %L where id = %L', 'references/../..', l2)), 'ERR 23514%');
   perform public._pd_chk('P17 every change by H1 is logged',
     (select count(*)::text from public.autonomy_events where action = 'project_dir' and actor_id = h1 and target_id = l1), '4');
+
+  -- a path from the HomeOS folder (db/056)
+  perform public._pd_as(h1);
+  perform public._pd_chk('P18 a path from the HomeOS folder is accepted', public._pd(format('select public.set_project_dir(%L, %L, %L)', l1, 'references/StocksAnalysis', 'D:/Claude/Personal/EventBoard')), 'references/StocksAnalysis');
+  perform public._pd_chk('P19 .. in it is refused', public._pd(format('select public.set_project_dir(%L, %L, %L)', l1, 'references/../../x', 'references/StocksAnalysis')), 'ERR 22023%');
+  perform public._pd_chk('P20 .. with a trailing space is refused', public._pd(format('select public.set_project_dir(%L, %L, %L)', l1, 'references/.. /x', 'references/StocksAnalysis')), 'ERR 22023%');
+  perform public._pd_chk('P21 a leading backslash is refused', public._pd(format('select public.set_project_dir(%L, %L, %L)', l1, '\\server\share', 'references/StocksAnalysis')), 'ERR 22023%');
+  perform public._pd_chk('P22 a home folder is refused', public._pd(format('select public.set_project_dir(%L, %L, %L)', l1, '~/x', 'references/StocksAnalysis')), 'ERR 22023%');
+  perform public._pd_chk('P23 the absolute folder goes back', public._pd(format('select public.set_project_dir(%L, %L, %L)', l1, 'D:/Claude/Personal/EventBoard', 'references/StocksAnalysis')), 'D:/Claude/Personal/EventBoard');
+  reset role; perform set_config('request.jwt.claims', '', true);
 
   -- ---------- O: household_list_order ----------
   perform public._pd_as(ag);

@@ -176,11 +176,9 @@
     return out;
   }
   function dirError(d) {
-    d = String(d || '').trim(); if (!d) return '';
-    if (d.length > 260) return 'The project folder is longer than 260 characters.';
-    if (!/^([A-Za-z]:[\\/]|\/)/.test(d)) return 'The project folder must be an absolute path (D:\\… or /…).';
-    if (/(^|[\\/])\.\.([\\/]|$)/.test(d) || /[\u0000-\u001f]/.test(d)) return 'The project folder may not contain ".." or control characters.';
-    return '';
+    // one rule with the board and the phone (app/td-core.js projectDirCheck); without it the database (db/056) still refuses a bad path
+    var C = typeof window !== 'undefined' && window.TDCore;
+    return C && C.projectDirCheck ? C.projectDirCheck(d).error : /(^|[\\/])\.\.([\\/]|$)/.test(d) ? 'No .. in the path.' : '';
   }
   /* A list's form saves by itself (Anastasiia 2026-12-10: a changed field was lost when nobody pressed Save). A tick or a pick saves at once;
      typed text saves when the field is left and LF_WAIT ms after the last key. One save in flight per form, a later change waits behind it;
@@ -202,8 +200,8 @@
     field('Autonomy', sel, ' '); var modeHint = lastW.lastChild;
     var e2e = field('Agent runs e2e', box(it.e2e_self)); e2e.dataset.f = 'e2e';
     var tg = field('Notify on Telegram', box(it.notify_telegram)); tg.dataset.f = 'tg';
-    var dir = el('input'); dir.type = 'text'; dir.maxLength = 260; dir.placeholder = 'Empty = HomeOS'; dir.value = l.project_dir || ''; dir.dataset.f = 'dir';
-    field('Project folder', dir, 'Empty = HomeOS. Without CLAUDE.md, rules or hooks there, Project rules acts as Mixed.'); var dirErr = errEl();
+    var dir = el('input'); dir.type = 'text'; dir.maxLength = 260; dir.placeholder = 'references/StocksAnalysis'; dir.value = l.project_dir || ''; dir.dataset.f = 'dir';
+    field('Project folder', dir, 'Empty = HomeOS. A folder inside HomeOS is best written from there, like references/StocksAnalysis: it works on every PC. Without CLAUDE.md, rules or hooks there, Project rules acts as Mixed.'); var dirErr = errEl();
     var capIn = el('input', 'cfg-num cfg-money'); capIn.type = 'number'; capIn.min = '0'; capIn.max = '100000'; capIn.step = '1'; capIn.placeholder = 'Not set'; capIn.value = cap != null ? String(cap) : ''; capIn.dataset.f = 'cap';
     field('Monthly budget, $', capIn, ' '); var capHint = lastW.lastChild, capErr = errEl();
     var tas = {};

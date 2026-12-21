@@ -260,7 +260,9 @@
     var planV = C.planReadyOf(t), planOpt = planV && who && who.is_household && card && C.planOptionOf ? C.planOptionOf(qs0, planV) : null;   // #26 follow-up: one approval question
     var planQ = planV && !planOpt && who && who.is_household && card ? C.planQuestion(planV) : null;
     if (!qs0.length && !dec && !ans) return { mode: 'board', why: 'this card has no answer place: open it on the board' };
-    return { mode: 'form', questions: qs0.concat(planQ ? [planQ] : []), own: qs0.length, plan: planV || null, planQ: !!planQ, planOpt: planOpt, dec: dec ? { label_1: dec.label_1, label_0: dec.label_0 } : null, free: !qs0.length && !!ans && (!dec || isCheck), check: isCheck, cls: card && card.cls ? card.cls : '' };
+    var two = dec ? C.twoWayOf(t, qs0) : null;   // 2026-12-21, error 2: the two buttons are the two options
+    if (two && ans && ans.text) return { mode: 'answered', text: ans.text };
+    return { mode: 'form', questions: qs0.concat(planQ ? [planQ] : []), own: qs0.length, plan: planV || null, planQ: !!planQ, planOpt: planOpt, two: !!two, dec: dec ? { label_1: dec.label_1, label_0: dec.label_0 } : null, free: !qs0.length && !!ans && (!dec || isCheck), check: isCheck, cls: card && card.cls ? card.cls : '' };
   }
   // the answer of a question: an option's text, or the own answer (always for a question without options); '' = not answered.
   // a: { pick: index | 'own', own: text }. A bare yes/no card's question is answered by its first button (C.bareAnswer)
@@ -276,8 +278,11 @@
     var m = answerModel(r, C, who);
     if (m.mode !== 'form') return { error: m.mode === 'answered' ? 'already answered' : m.why };
     var t = cardTask(r), inp = input || {}, qs = m.questions, own = qs.slice(0, m.own), decl = inp.decline || null;
-    var value = !m.dec ? null : decl || inp.value === 0 ? 0 : 1;
     var got = qs.map(function (q, i) { return answerOfQ(C, q, (inp.answers || [])[i], m.dec); });
+    // the stored button is the picked option's (core answerValue); on a two-way card an own answer and a decline are text alone, never A or B
+    var value = !m.dec ? null : decl ? (m.two ? null : 0) : inp.value === 0 ? 0 : C.answerValue(t, own, got.slice(0, own.length));
+    var tooLong = C.answerTooLong(decl ? [decl.reason] : m.free ? [inp.free] : got);
+    if (tooLong) return { error: tooLong };
     var pa = m.planQ ? C.planAnswer(qs[qs.length - 1], got[qs.length - 1]) : null, text = '';
     var optApprove = !!m.planOpt && got[m.planOpt.qi] === qs[m.planOpt.qi].options[m.planOpt.oi];   // the card's own option approves the plan
     if (decl) text = own.length || m.free ? C.decisionAnswerText(own, [], { reason: decl.reason }) : '';
@@ -292,6 +297,12 @@
     var fields = value !== null ? C.answerDecision(t, value, who && who.handle, nowIso) : null;
     if (value !== null && !fields) return { error: 'This card cannot take an answer any more: open it on the board.' };
     return { approve: !decl && ((pa && pa.approve) || optApprove) ? m.plan : null, body: body !== null && body !== t.notes ? body : null, fields: fields, value: value, text: text };
+  }
+  // pure: what the send button says for this input
+  function labelOf(r, input, C, who) {
+    var m = answerModel(r, C, who); if (m.mode !== 'form' || !m.own) return 'Send answer';
+    var qs = m.questions.slice(0, m.own);
+    return C.sendLabel(cardTask(r), qs, qs.map(function (q, i) { return answerOfQ(C, q, ((input || {}).answers || [])[i], m.dec); }));
   }
   // after approve_plan (db/052): it appends "Approved by <name> · plan v<n> · <time>" to the end of the body, which is inside ## Your answer.
   // The answers go there on the row approve_plan wrote, with that line kept after them (a re-read would see the section filled and drop
@@ -315,7 +326,7 @@
   }
 
   // ---------- the browser side ----------
-  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { afterApproval: afterApproval, cardTask: cardTask, answerModel: answerModel, answerOfQ: answerOfQ, answerPlan: answerPlan, meanwhileText: meanwhileText, WITHHELD: WITHHELD, SILENT_MS: SILENT_MS, clockOffset: clockOffset, partsAtHead: partsAtHead, freshness: freshness, hhmm: hhmm, lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, runRows: runRows, pickRun: pickRun, runHash: runHash, commandArgs: commandArgs, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave, UI_APP: UI_APP, UI_KEYS: UI_KEYS, mirrorPlan: mirrorPlan }; return; }
+  if (typeof window === 'undefined' || !window.document) { if (typeof module === 'object') module.exports = { afterApproval: afterApproval, cardTask: cardTask, answerModel: answerModel, answerOfQ: answerOfQ, answerPlan: answerPlan, labelOf: labelOf, meanwhileText: meanwhileText, WITHHELD: WITHHELD, SILENT_MS: SILENT_MS, clockOffset: clockOffset, partsAtHead: partsAtHead, freshness: freshness, hhmm: hhmm, lastSeen: lastSeen, deviceOffline: deviceOffline, runRow: runRow, runRows: runRows, pickRun: pickRun, runHash: runHash, commandArgs: commandArgs, OFFLINE_MS: OFFLINE_MS, resultRows: resultRows, dayWindow: dayWindow, merge: merge, mergeFeed: mergeFeed, sessionLists: sessionLists, limitScopes: limitScopes, verdict: verdict, configAnswer: configAnswer, limitsFromRow: limitsFromRow, rowAfterSave: rowAfterSave, UI_APP: UI_APP, UI_KEYS: UI_KEYS, mirrorPlan: mirrorPlan }; return; }
   var W = window, CFG = null, session = null, me = null, device = null, devices = {}, heads = [], roles = {}, lastLimits = null, sessionList = {}, headAt = {};
   var offsetMs = 0, offsetAt = 0, readAt = null, DEV_COLS = 'device,label,owner_id,beat_at,state,controls', DEV_COLS_W3 = DEV_COLS + ',last_push_at,last_push_error,code', devCols = DEV_COLS_W3;
   var dbNow = function () { return Date.now() + offsetMs; };   // W3-2: the database's clock
@@ -705,6 +716,8 @@
     });
   }
   // whether Send answer is on: '' when the answer is complete, else the hint (sync: answerView has read who first)
+  // the text of the send button: the option it sends on a two-way card (core sendLabel)
+  function answerLabel(row, input) { return labelOf(row, input, W.TDCore, who); }
   function answerCheck(row, input) { var p = answerPlan(row, input, W.TDCore, who, new Date(dbNow()).toISOString()); return p.error || ''; }
   // HomeOS #26 follow-up (Maksym, 2026-12-20): "Waiting for you" shows only cards of the lists switched on in Configurations (Per list,
   // On). Read fresh on every call, never cached: lists and their On box change. -> { on: [slug], off: [slug], label } (limitsFromRow)
@@ -745,5 +758,5 @@
     return { at: isNaN(at) ? null : at, fail: d.last_push_error || null, fail_at: m ? Date.parse(m[1]) : null, silent: !d.beat_at || now - Date.parse(d.beat_at) > SILENT_MS || d.state !== 'running' };
   }
   function opened() { return device ? { device: device, label: (devices[device] || {}).label || device } : null; }
-  W.HarnessTransport = { devicesView: devicesView, cards: cards, answer: answer, answerView: answerView, answerCheck: answerCheck, listsOn: listsOn, waits: waits, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
+  W.HarnessTransport = { devicesView: devicesView, cards: cards, answer: answer, answerView: answerView, answerCheck: answerCheck, answerLabel: answerLabel, listsOn: listsOn, waits: waits, fresh: fresh, opened: opened, getJson: getJson, postJson: postJson, events: events, can: can, stamp: stamp, rpc: rpc, ready: ready, results: results, taskResult: taskResult, whoami: function () { return me; } };
 })();

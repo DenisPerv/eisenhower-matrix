@@ -116,12 +116,13 @@ test('doneBlock: an applied decision card no longer blocks Done; an unanswered o
 test('Project rules follows the project folder; the folder field checks an absolute path (db/034)', () => {
   assert.equal(C.AUTONOMY_INFO.project_rules.does, "Agents follow this project's own CLAUDE.md, rules, permissions and hooks.");
   assert.equal(C.AUTONOMY_INFO.project_rules.you, 'Where they say nothing, it comes to you.');
-  assert.equal(C.PROJECT_DIR_HINT, 'Empty = HomeOS. Without CLAUDE.md, rules or hooks there, Project rules acts as Mixed.');
+  assert.equal(C.PROJECT_DIR_HINT, 'Empty = HomeOS. A folder inside HomeOS is best written from there, like references/StocksAnalysis: it works on every PC. Without CLAUDE.md, rules or hooks there, Project rules acts as Mixed.');
   assert.deepEqual(C.projectDirCheck('  '), { dir: '', error: '' });
   assert.deepEqual(C.projectDirCheck(' D:\\Claude\\Personal\\EventBoard '), { dir: 'D:\\Claude\\Personal\\EventBoard', error: '' });
   assert.equal(C.projectDirCheck('D:/Claude/x').error, '');
   assert.equal(C.projectDirCheck('/home/me/app').error, '');
-  assert.match(C.projectDirCheck('Claude\\x').error, /absolute path/);
+  assert.equal(C.projectDirCheck('Claude\\x').error, '', 'a path from the HomeOS folder (db/056)');
+  assert.match(C.projectDirCheck('D:x').error, /HomeOS folder/);
   assert.match(C.projectDirCheck('D:\\a\\..\\b').error, /No \.\./);
   assert.match(C.projectDirCheck('D:/' + 'a'.repeat(C.PROJECT_DIR_MAX)).error, /At most 260/);
   assert.match(C.projectDirCheck('D:/a\tb').error, /control/);

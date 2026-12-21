@@ -339,16 +339,19 @@
     if (!AUTONOMY_NAME[runs] || runs === 'inherit' || runs === lm) return '';
     return 'Runs as ' + AUTONOMY_NAME[runs] + '; its list is ' + AUTONOMY_NAME[lm] + '.';
   }
-  // the project folder of a list (db/034 lists.project_dir, set_project_dir): '' or an absolute Windows or POSIX path of at most 260
-  // characters without a .. segment; returns { dir, error }
+  // the project folder of a list (db/034, db/056 lists.project_dir, set_project_dir): '', an absolute Windows or POSIX path, or a path from the
+  // HomeOS folder (the same on every PC), at most 260 characters without a .. segment; returns { dir, error }
   const PROJECT_DIR_MAX = 260;
-  const PROJECT_DIR_HINT = 'Empty = HomeOS. Without CLAUDE.md, rules or hooks there, Project rules acts as Mixed.';
+  const PROJECT_DIR_HINT = 'Empty = HomeOS. A folder inside HomeOS is best written from there, like references/StocksAnalysis: it works on every PC. Without CLAUDE.md, rules or hooks there, Project rules acts as Mixed.';
   function projectDirCheck(text) {
     const dir = String(text == null ? '' : text).trim();
     if (!dir) return { dir: '', error: '' };
     if (dir.length > PROJECT_DIR_MAX) return { dir, error: 'At most ' + PROJECT_DIR_MAX + ' characters.' };
-    if (!/^([A-Za-z]:[\\/]|\/)/.test(dir) || dir.length < 2) return { dir, error: 'Use an absolute path, like D:\\Projects\\App or /home/me/app.' };
+    if (dir.length < 2) return { dir, error: 'At least 2 characters.' };
     if (/(^|[\\/])\.\.([\\/]|$)/.test(dir)) return { dir, error: 'No .. in the path.' };
+    // from the HomeOS folder: no drive, no leading slash or ~, no empty or dots-and-spaces segment (Windows reads "..  " as "..")
+    if (!/^([A-Za-z]:[\\/]|\/)/.test(dir) && (/^[\\~]/.test(dir) || /:/.test(dir) || /(^|[\\/])[. ]*([\\/]|$)/.test(dir)))
+      return { dir, error: 'Use a path from the HomeOS folder, like references/StocksAnalysis, or an absolute one, like D:\\Projects\\App.' };
     if (/[\u0000-\u001f\u007f]/.test(dir)) return { dir, error: 'No control characters.' };
     return { dir, error: '' };
   }
@@ -509,6 +512,43 @@
   // 2026-12-17 (#209): a yes/no card whose question offers no options is answered by its first button alone: the question's answer is that
   // button's label ("Approve plan v1"), so Approve works without typing an own answer. An own answer, when opened, still wins.
   function bareAnswer(q, dec) { return dec && q && !(q.options || []).length ? String(dec.label_1 || 'Yes') : ''; }
+  // 2026-12-21 (harness report, error 2): a two-way card is one question whose two options ARE its two buttons (claim.js: label_1 = the first
+  // option, label_0 = the second, each cut at 80 characters). Agents read the button before the text, so the button must be the picked
+  // option. twoWayOf: { values: [1 | 0 per option] } or null (not two-way: generic buttons, a check card, several questions). Matched by
+  // text; ai.delegate.two_way decides by order when the texts differ
+  const optionText = s => String(s || '').replace(/^\s*[A-Z]\)\s*/, '').replace(/\s+/g, ' ').trim();
+  function twoWayOf(t, questions) {
+    const d = decisionOf(t), qs = (questions || []).filter(q => q && !q.plan);
+    if (!d || decisionKind(t) === 'check' || qs.length !== 1 || (qs[0].options || []).length !== 2) return null;
+    const fits = (op, label) => { const o = optionText(op), l = optionText(label); return !!l && o.startsWith(l) && (o.length === l.length || l.length >= 70 || !/[\p{L}\p{N}]/u.test(o[l.length])) ? l.length : 0; };
+    const v = qs[0].options.map(op => { const a = fits(op, d.label_1), b = fits(op, d.label_0); return a === b ? null : a > b ? 1 : 0; });
+    if (v[0] !== null && v[1] !== null && v[0] !== v[1]) return { values: v };
+    return isPlain(t.ai) && isPlain(t.ai.delegate) && t.ai.delegate.two_way === true ? { values: [1, 0] } : null;
+  }
+  // the button value a sent answer stores: the picked option's own on a two-way card, null for an own answer there (the text alone is the
+  // answer); 1 on every other card with two answers; null on a card without buttons. answers: the text per question, as answerOf gives it
+  function answerValue(t, questions, answers) {
+    if (!decisionOf(t)) return null;
+    const two = twoWayOf(t, questions);
+    if (!two) return 1;
+    const i = questions[0].options.indexOf((answers || [])[0]);
+    return i < 0 ? null : two.values[i];
+  }
+  // what the send button says: on a two-way card the option it sends
+  function sendLabel(t, questions, answers) {
+    const d = decisionOf(t);
+    if (!d) return 'Send answer';
+    if (!twoWayOf(t, questions)) return d.label_1;
+    const a = (answers || [])[0], i = questions[0].options.indexOf(a);
+    return !a ? 'Send answer' : i < 0 ? 'Send own answer' : 'Send answer ' + (((/^\s*([A-Z])\)/.exec(a) || [])[1]) || String.fromCharCode(65 + i));
+  }
+  // an answer or a decline reason is never cut by a field (error 11): the field takes any length, a counter shows the limit and Send waits
+  const ANSWER_MAX = 4000;
+  const answerCount = s => String(s || '').length + ' of ' + ANSWER_MAX + ' characters';
+  function answerTooLong(texts) {
+    const n = Math.max(0, ...(texts || []).map(s => String(s || '').length));
+    return n > ANSWER_MAX ? 'Too long: ' + n + ' of ' + ANSWER_MAX + ' characters. Shorten it to send.' : '';
+  }
   function decisionAnswerText(questions, answers, decline) {
     const one = s => String(s || '').replace(/\s+/g, ' ').trim();
     if (decline) return one(decline.reason) ? 'Declined: ' + one(decline.reason) : 'Declined';
@@ -2271,7 +2311,7 @@
   }
 
   return { QS, URGENT, IMPORTANT, DAY, STATUSES, CLOSED, readAppConfig, telegramClaim, telegramDeepLink, headers, sessionFromGrant, needsRefresh, restError, PROFILE_COLUMNS,
-    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, withApprovalLines, personWaits, planOptionOf, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
+    rowToTask, taskToPatch, FIELD_COLUMNS, inverseOf, mergeDetails, decisionOf, answerDecision, answeredMeanwhile, decisionKind, inPlaceCheck, checkCard, checkWaitNote, awaitingDeploy, doneBlock, AUTONOMY_MODES, AUTONOMY_PICK, AUTONOMY_NAME, AUTONOMY_RANK, AUTONOMY_INFO, AUTONOMY_HOUSEHOLD, E0_ITEMS, BRIEF_FIELDS, BRIEF_MAX, briefLines, briefLine, briefOf, briefCount, listModeOf, itemModeOf, autonomyInherited, autonomyOf, autonomyChoices, autonomyHint, lastRunMode, lastRunText, PROJECT_DIR_MAX, PROJECT_DIR_HINT, projectDirCheck, delegateCard, delegateQuestions, delegateView, dvOptionFor, dvTriedLine, planReadyOf, planQuestion, planAnswer, withApprovalLines, personWaits, planOptionOf, twoWayOf, answerValue, sendLabel, ANSWER_MAX, answerCount, answerTooLong, PLAN_APPROVE_HINT, approvePlanError, bareAnswer, decisionHint, overallCapLine, answerRounds, decisionAnswerText, ANSWER_HEADING, ANSWER_PROMPT, renderInline, renderMd, answerSection, setAnswer, mdBlocks, cardView, cardViewHtml, firstParagraph, cardDesc, awaitingCheck, readOnlyTask, leaseView, leaseWarn, originOf, continueLink, continueFeedback, CONTINUE_INSTALL, SETTINGS_DEFAULTS, PREFS_DEFAULTS, WELCOME_VERSION, welcomeDue, readSettings, prefsFromRow, rowFromPrefs, PREFS_APP, canonJson, prefsDiff, mergePrefs, noMergeRpc,
     deriveQuadrant, quadPick, groupedIds, placeGrouped, navNeighbours, deckNav, deckSequence, deckAct, swipeDir, deckPos, TASK_SWITCHERS, COVERFLOW, deckTransform, deckGeo, dotWindow, groupingNotice, byOrder, SPACING, sortBetween, gapTooSmall, renumber, mergePoll, POLL_OVERLAP_MS, pollFilter, PAGE, pageParams,
     isOpen, overdueItems, topDo, can,
     isHostedOrigin, loginRefused, REFUSED_AT_KEY, refusedBounce, refusedHandover, SIGNIN_NEXT, signinRedirect, TASK_LINK_RE, gidOf, taskLinkOf, taskLinkBase, taskLinkPath, gidRef, VERSION_PATHS, versionSwitchUrl, SIGNIN_AUTH_KEY, SIGNIN_STAY_KEY, signinHandover, sessionEndedText, b64url, pkceVerifier, pkceChallenge, authorizeUrl, pkceBody, readCallback, oauthMessage,
