@@ -405,7 +405,8 @@ const pick = async (T, listId) => { if (!(await T.has(`.lists [data-list="${list
 const undo = T => T.click('.toast button');
 // 2026-11-14: a save no longer closes the task window (it stays on the task, or moves on to the next one),
 // so a test that goes on with the board behind closes the window itself
-const afterSave = async T => { await sleep(300); await closeDialogs(T); };
+// Save fills the window again in place: closed while that runs, the next click on the card did not open it (the card group stopped, 2026-12-21)
+const afterSave = async T => { await sleep(1000); await closeDialogs(T); await sleep(400); };
 const toastText = T => T.text('.toast span');
 // keep: the check that follows needs the window the page shows next (a refused save or a clash reopens it with the text),
 // so nothing is closed here; without it a fast answer was closed by afterSave before the check looked
@@ -1460,7 +1461,7 @@ async function gCard() {
   await T.wait('!!document.querySelector(\'[data-card="' + rich.id + '"]\')', 15000);
   // read mode
   await T.click('[data-card="' + rich.id + '"]'); await T.wait('!!document.querySelector("' + W + ' #fread")', 8000); await sleep(900);
-  const read = await T.ev('(()=>{const d=document.querySelector("' + W + '"),m=d.querySelector(".fmd"),a=[...m.querySelectorAll("a")],txt=m.textContent;return {h:!!m.querySelector("h4")&&!!m.querySelector("h5"),table:!!m.querySelector(".md-tbl table"),rule:!!m.querySelector("hr:not(.md-blockrule)"),link:a.length===1&&a[0].href.startsWith("https://example.com/")&&a[0].rel==="noopener"&&a[0].target==="_blank",code:!!m.querySelector("code"),img:!!m.querySelector("img"),bad:txt.includes("[bad](javascript:"),xss:window.__xss===1,newest:txt.indexOf("the newest block")<txt.indexOf("Steps"),blockrule:m.querySelectorAll("hr.md-blockrule").length,raw:d.querySelector("#fn").hidden}})()');
+  const read = await T.ev('(()=>{const d=document.querySelector("' + W + '"),m=d.querySelector(".fmd"),a=[...m.querySelectorAll("a")],txt=m.textContent;return {h:!!m.querySelector("h4")&&!!m.querySelector("h5"),table:!!m.querySelector(".md-tbl table"),rule:!!m.querySelector("hr:not(.md-blockrule)"),link:a.length===1&&a[0].href.startsWith("https://example.com/")&&a[0].rel==="noopener noreferrer"&&a[0].target==="_blank",code:!!m.querySelector("code"),img:!!m.querySelector("img"),bad:txt.includes("[bad](javascript:"),xss:window.__xss===1,newest:txt.indexOf("the newest block")<txt.indexOf("Steps"),blockrule:m.querySelectorAll("hr.md-blockrule").length,raw:d.querySelector("#fn").hidden}})()');
   check(G, 'read mode: table, heading, link and rule render; a javascript: link is plain text; no HTML from the data', read.h && read.table && read.rule && read.link && read.code && !read.img && read.bad && !read.xss && read.raw, JSON.stringify(read));
   check(G, 'read mode: blocks newest first with a rule between them; the text before the first heading stays last', read.newest && read.blockrule === 2, JSON.stringify(read));
   await T.shot('card-read-1280x800');
