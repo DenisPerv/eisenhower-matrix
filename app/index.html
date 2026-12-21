@@ -1580,7 +1580,8 @@ function openTask(id, swap, draft) {
   /* web: openTask T16 Decision section. With Delegate questions (TS.dq, drawn by drawDq) Accept waits until every question has an answer and
      Decline asks for a reason first; the answers go under ## Your answer (C.decisionAnswerText, C.setAnswer: every other byte kept) */
   const ansOpen = C.answerSection(notesBase);
-  TS.dq = dq ? { card: dq, qs: dq.questions, dec, ans: [], own: [], ownOpen: [], declining: false, reason: '', can: dec ? decOn : !ro && !closed, answered: dec ? dec.answer !== null : !!(ansOpen && ansOpen.text) } : null;
+  TS.dq = dq ? { card: dq, qs: dq.questions, dec, ans: [], own: [], ownOpen: [], declining: false, reason: '', can: dec ? decOn : !ro && !closed, two: dec ? C.twoWayOf(t, dq.questions) : null, answered: dec ? dec.answer !== null : !!(ansOpen && ansOpen.text) } : null;
+  if (TS.dq && TS.dq.two && ansOpen && ansOpen.text) TS.dq.answered = true;   /* web: answered (a two-way card answered in words) */
   const dqCls = dq && dq.cls ? ` <span class="badge" title="Class ${esc(dq.cls)}${dq.clsWord ? ': ' + esc(dq.clsWord) : ''}">${esc(dq.cls + (dq.clsWord ? ' · ' + dq.clsWord : ''))}</span>` : '';
   const decBtns = !dec || dq ? '' : [1, 0].map(v => `<button type="button" class="btn${v ? ' primary' : ''}" data-act="t-decide" data-v="${v}" aria-pressed="${dec.answer === v}"${decOn ? '' : ' disabled'}>${dec.answer === v ? '✓ ' : ''}${esc(v ? dec.label_1 : dec.label_0)}</button>`).join('');
   /* web: openTask dv (W4-1): the card contract's block from ai.delegate, above the questions; null on an older card */
@@ -1671,7 +1672,9 @@ function descNow() { const raw = $('#t-desc').value; return raw !== TS.fn0 ? raw
 function notesNow() { const raw = descNow(), b = $('#t-ans'), a = TS && typeof TS.decAnswer === 'string' ? TS.decAnswer : b ? b.value.trim() : ''; return a ? C.setAnswer(raw, a) : raw; }
 /* ---- the Decision section's Delegate questions (web: openTask drawDec, sendDec) ---- */
 const dqAnswer = (Q, i) => Q.ownOpen[i] || !(Q.qs[i].options || []).length ? String(Q.own[i] || '').trim() || C.bareAnswer(Q.qs[i], Q.dec) : Q.ans[i] || C.bareAnswer(Q.qs[i], Q.dec);   // web: openTask answerOf (no options: the text box counts)
-const dqComplete = Q => Q.qs.every((x, i) => !!dqAnswer(Q, i));
+const dqLong = Q => C.answerTooLong(Q.declining ? [Q.reason] : Q.qs.map((x, i) => dqAnswer(Q, i)));
+const dqComplete = Q => Q.qs.every((x, i) => !!dqAnswer(Q, i)) && !dqLong(Q);
+const dqOwnQs = Q => Q.qs0 || Q.qs, dqSendLabel = Q => C.sendLabel(task(TS.id), dqOwnQs(Q), dqOwnQs(Q).map((x, i) => dqAnswer(Q, i)));   // web: sendLabel; a two-way card names the option it sends
 // one option per full-width row; the last row is always "<letter>) Own answer", which opens the text box in place
 /* web: drawDec's W4-1 block: Cannot · Reason; What the task is and Facts open; the numbered tried list; what is needed; the options (when
    the chips do not show them); asked from <host> · <time>; why it asked. A person's-hands option carries its warning, also on its chip */
@@ -1692,7 +1695,7 @@ function dvHtml(dv, dq, chips) {
 }
 const dvChip = op => { const co = C.dvOptionFor(TS && TS.dv, op); return !co ? '' : (co.doneBy ? ` <small class="dv-by">· done by ${esc(co.doneBy)}</small>` : '') + (co.warn ? `<span class="dv-warn" role="note">⚠ ${esc(co.warn)}</span>` : ''); };
 function dqRows(Q, x, i) {
-  const own = `<div class="dq-own"><label class="vh" for="t-dqo-${i}">Own answer to question ${i + 1}</label><input class="inp" id="t-dqo-${i}" data-dqo="${i}" value="${esc(Q.own[i] || '')}" placeholder="Write your answer" maxlength="500" autocomplete="off" enterkeyhint="done"></div>`;
+  const own = `<div class="dq-own"><label class="vh" for="t-dqo-${i}">Own answer to question ${i + 1}</label><input class="inp" id="t-dqo-${i}" data-dqo="${i}" value="${esc(Q.own[i] || '')}" placeholder="Write your answer" autocomplete="off" enterkeyhint="done"></div>`;
   if (!x.options.length) return own;
   return `<div class="dq-chips">${x.options.map((op, k) => `<label class="dq-chip"><input type="radio" name="t-dq-${i}" value="${k}"${!Q.ownOpen[i] && Q.ans[i] === op ? ' checked' : ''}><span>${esc(op)}${k === x.recIndex ? ' <small class="rec">Recommended</small>' : ''}${dvChip(op)}</span></label>`).join('')}<label class="dq-chip dq-ownrow"><input type="radio" name="t-dq-${i}" value="own"${Q.ownOpen[i] ? ' checked' : ''}><span>${esc(x.ownLetter || 'Z')}) Own answer</span></label>${Q.ownOpen[i] ? own : ''}</div>`;
 }
@@ -1705,22 +1708,24 @@ function drawDq(focus) {
     h += qs.map((x, i) => `<fieldset class="dq${x.plan ? ' dq-plan' : ''}"><legend>${(Q.qs0 || qs).length > 1 && !x.plan ? (i + 1) + '. ' : ''}${esc(x.q)}</legend>${x.more.map(m => `<p class="hint">${esc(m)}</p>`).join('')}${dqRows(Q, x, i)}</fieldset>`).join('');
     if (card.facts.length && !TS.dv) h += `<details class="dq-facts" open><summary>Facts</summary><ul>${card.facts.map(x => `<li>${esc(x)}</li>`).join('')}</ul></details>`;
     h += Q.declining
-      ? `<div class="dq-decl"><label class="field"><span>Reason (optional)</span><textarea class="inp" id="t-dq-why" rows="2" maxlength="500">${esc(Q.reason)}</textarea></label><div class="fdec-b"><button type="button" class="btn" data-act="t-dq-keep">Keep the card</button><button type="button" class="btn danger" data-act="t-dq-go">${Q.dec ? 'Decline card' : 'Send decline'}</button></div></div>`
-      : `<div class="fdec-b"><button type="button" class="btn" data-act="t-dq-decline">Decline</button><button type="button" class="btn primary" data-act="t-dq-send" aria-describedby="t-dq-hint"${done ? '' : ' disabled'}>${esc(Q.dec ? Q.dec.label_1 : 'Send answer')}</button></div><p class="hint" id="t-dq-hint" aria-live="polite">${esc(C.decisionHint(qs.length, done))}</p>`;
+      ? `<div class="dq-decl"><label class="field"><span>Reason (optional)</span><textarea class="inp" id="t-dq-why" rows="3" aria-describedby="t-dq-why-n">${esc(Q.reason)}</textarea></label><p class="hint" id="t-dq-why-n" aria-live="polite">${esc(dqLong(Q) || C.answerCount(Q.reason))}</p><div class="fdec-b"><button type="button" class="btn" data-act="t-dq-keep">Keep the card</button><button type="button" class="btn danger" data-act="t-dq-go"${dqLong(Q) ? ' disabled' : ''}>${Q.dec ? 'Decline card' : 'Send decline'}</button></div></div>`
+      : `<div class="fdec-b"><button type="button" class="btn" data-act="t-dq-decline">Decline</button><button type="button" class="btn primary" data-act="t-dq-send" aria-describedby="t-dq-hint"${done ? '' : ' disabled'}>${esc(dqSendLabel(Q))}</button></div><p class="hint" id="t-dq-hint" aria-live="polite">${esc(dqLong(Q) || C.decisionHint(qs.length, done))}</p>`;
   } else if (Q.answered) {
     const a = C.answerSection(TS.notes0);
-    h += (Q.dec ? '' : '<p class="fdec-s">Answered.</p>') + (a && a.text ? `<div class="md">${C.renderMd(a.text)}</div>` : '');
+    h += (Q.dec && Q.dec.answer !== null ? '' : '<p class="fdec-s">Answered.</p>') + (a && a.text ? `<div class="md">${C.renderMd(a.text)}</div>` : '');
   }
   box.innerHTML = h;
   if (focus) { const el = box.querySelector(focus); if (el) el.focus(); }
 }
-function dqReady() { const Q = TS && TS.dq, b = $('#t-dq [data-act="t-dq-send"]'), hn = $('#t-dq-hint'); if (!Q || !b) return; const ok = dqComplete(Q); b.disabled = !ok; if (hn) hn.textContent = C.decisionHint(Q.qs.length, ok); }
+function dqReady() { const Q = TS && TS.dq, b = $('#t-dq [data-act="t-dq-send"]'), hn = $('#t-dq-hint'); if (!Q || !b) return; const ok = dqComplete(Q); b.disabled = !ok; b.textContent = dqSendLabel(Q); if (hn) hn.textContent = dqLong(Q) || C.decisionHint(Q.qs.length, ok); }
 /* an answer (1) or a decline (0): the text under ## Your answer with every other change of the sheet in one write; on a card with two answers
    also the answer as the buttons give it (TDData.saveTask decision). Then the sheet moves on to the next task (Max, 2026-11-14), or
    stays open on this one when there is none */
 async function sendDq(v) {
   const Q = TS && TS.dq; if (!Q || TS.ro) return;
-  if (v === 1 && !dqComplete(Q)) return;
+  if (v === 1 ? !dqComplete(Q) : dqLong(Q)) return;
+  /* web: pickValue. On a two-way card the stored button is the picked option; an own answer and a decline are text alone there */
+  const val = !Q.dec ? undefined : v === 1 ? C.answerValue(task(TS.id), dqOwnQs(Q), dqOwnQs(Q).map((x, i) => dqAnswer(Q, i))) : Q.two ? null : 0;
   const st = TS, own = Q.qs0 || Q.qs, pa = Q.planQ && v === 1 ? C.planAnswer(Q.planQ, dqAnswer(Q, Q.qs.length - 1)) : Q.planOpt && v === 1 && dqAnswer(Q, Q.planOpt.qi) === Q.qs[Q.planOpt.qi].options[Q.planOpt.oi] ? { approve: true } : null;
   /* web: sendDec. The plan question answered Approve: approve_plan first (the task must be open and unchanged), then the answers */
   if (pa && pa.approve) {
@@ -1738,12 +1743,12 @@ async function sendDq(v) {
   const ans0 = pa && pa.line ? (t0 ? t0 + '\n' : '') + pa.line : t0;
   st.decAnswer = pa && pa.approve ? C.withApprovalLines(st.notes0, ans0) : ans0;
   const nx = nextOf(st.id);
-  if (!(await saveTask(Q.dec ? v : undefined))) { st.decAnswer = null; return; }
+  if (!(await saveTask(val === null ? undefined : val))) { st.decAnswer = null; return; }
   openTask(nx || st.id, true); renderAll();
   if (st.decided) said(st.decided); else toast('Answer saved. Agents read it on the next scan.');
 }
 $('#task-body').addEventListener('change', e => { const x = e.target, Q = TS && TS.dq; if (!Q || !x.name || !x.name.startsWith('t-dq-')) return; const i = Number(x.name.slice(5)); if (x.value === "own") { Q.ownOpen[i] = true; drawDq("#t-dqo-" + i); return; } const was = Q.ownOpen[i]; Q.ownOpen[i] = false; Q.ans[i] = Q.qs[i].options[Number(x.value)]; if (was) drawDq(`[name="t-dq-${i}"][value="${x.value}"]`); else dqReady(); });
-$('#task-body').addEventListener('input', e => { const x = e.target, Q = TS && TS.dq; if (!Q) return; if (x.dataset.dqo !== undefined) { Q.own[Number(x.dataset.dqo)] = x.value; dqReady(); } if (x.id === 't-dq-why') Q.reason = x.value; });
+$('#task-body').addEventListener('input', e => { const x = e.target, Q = TS && TS.dq; if (!Q) return; if (x.dataset.dqo !== undefined) { Q.own[Number(x.dataset.dqo)] = x.value; dqReady(); } if (x.id === 't-dq-why') { Q.reason = x.value; const n = $('#t-dq-why-n'), go = $('#t-dq [data-act="t-dq-go"]'); if (n) n.textContent = dqLong(Q) || C.answerCount(Q.reason); if (go) go.disabled = !!dqLong(Q); } });
 $('#task-body').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.dataset && e.target.dataset.dqo !== undefined) e.preventDefault(); });
 const readInnerHtml = v => v.blocks.length || v.links ? `<div class="md fmd">${C.cardViewHtml(v)}</div>` : '<p class="src">No description.</p>';
 /* tap to edit, focus out to render (web: editDesc, renderDesc, editAns, renderAns): leaving the description's field (raw box, answer box,
@@ -2043,7 +2048,7 @@ async function openListSettings(id) {
     <p class="hint">${row.autonomy_set_at ? `Set by ${esc(personName(row.autonomy_set_by))} · ${ymd(new Date(row.autonomy_set_at))}` : 'Not set yet: AI Brain is the default.'}</p>
     <h3 class="lset-h3">Intake defaults</h3><p class="hint">Asked once for the list, not for every task.</p>${hh ? '' : `<p class="note info">${esc(C.AUTONOMY_HOUSEHOLD)}</p>`}
     <label class="cbline"><input type="checkbox" id="lset-e2e"${base.e2e ? ' checked' : ''}${dis}> Agent runs end-to-end tests</label>
-    <label class="field"><span>Project folder</span><input class="inp" id="lset-dir" maxlength="${C.PROJECT_DIR_MAX}" autocomplete="off" spellcheck="false" placeholder="D:\\Projects\\App" value="${esc(base.dir)}" aria-describedby="lset-dir-h"${dis}></label>
+    <label class="field"><span>Project folder</span><input class="inp" id="lset-dir" maxlength="${C.PROJECT_DIR_MAX}" autocomplete="off" spellcheck="false" placeholder="references/StocksAnalysis" value="${esc(base.dir)}" aria-describedby="lset-dir-h"${dis}></label>
     <p class="hint" id="lset-dir-h">${esc(C.PROJECT_DIR_HINT)}</p><p class="err" id="lset-dir-e" hidden></p>
     <label class="cbline"><input type="checkbox" id="lset-tg"${base.tg ? ' checked' : ''}${dis}> Notify on Telegram</label><p class="hint">Off by default. Telegram only notifies. Answers come from the board.</p>
     <h3 class="lset-h3">Budget</h3>${hh ? `<label class="field"><span>Monthly budget ($)</span><input class="inp" id="lset-cap" type="number" min="0" max="100000" step="1" inputmode="decimal" value="${esc(base.cap)}" aria-describedby="lset-cap-h"></label>
